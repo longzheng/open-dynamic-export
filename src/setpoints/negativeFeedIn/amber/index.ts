@@ -1,7 +1,6 @@
 import type { Client } from 'openapi-fetch';
 import createClient from 'openapi-fetch';
 import type { Logger } from 'pino';
-import { FetchHttpError } from '../../../helpers/fetch.js';
 import type { SetpointType } from '../../setpoint.js';
 import type { InverterControlLimit } from '../../../coordinator/helpers/inverterController.js';
 import { pinoLogger } from '../../../helpers/logger.js';
@@ -9,7 +8,6 @@ import {
     writeAmberPrice,
     writeControlLimit,
 } from '../../../helpers/influxdb.js';
-import { sanitizeFetchError } from '../../../helpers/sanitizeFetchError.js';
 import type { paths } from './api.js';
 
 type Interval = {
@@ -191,12 +189,7 @@ export class AmberSetpoint implements SetpointType {
         try {
             await this.getSiteFeedInPrices();
         } catch (error) {
-            this.logger.error(
-                error instanceof FetchHttpError
-                    ? sanitizeFetchError(error)
-                    : error,
-                'Failed to poll Amber API',
-            );
+            this.logger.error(error, 'Failed to poll Amber API');
         } finally {
             if (!this.abortController.signal.aborted) {
                 this.pricePollTimer = setTimeout(

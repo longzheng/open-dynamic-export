@@ -214,15 +214,9 @@ export class ControlSchedulerHelper<ControlKey extends ControlType> {
                 responseRequired: newActiveControlSchedule.responseRequired,
                 status: ResponseStatus.EventStarted,
                 requestConfig: {
-                    // recommendation from Energex to retry infinitely until the event ends
+                    // Energex recommends retrying until the event ends.
                     retry: {
-                        retries: Infinity,
-                        retryCondition: () => {
-                            return (
-                                new Date() <=
-                                newActiveControlSchedule.effectiveEndExclusive
-                            );
-                        },
+                        until: newActiveControlSchedule.effectiveEndExclusive,
                     },
                 },
             });

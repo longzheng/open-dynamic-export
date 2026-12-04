@@ -1,5 +1,4 @@
 import type { Logger } from 'pino';
-import { FetchHttpError } from '../../helpers/fetch.js';
 import {
     getMillisecondsToNextUtcIntervalTick,
     getUtcTickStart,
@@ -21,7 +20,7 @@ import type { SampleBase } from '../../coordinator/helpers/sampleBase.js';
 import { objectEntriesWithType } from '../../helpers/object.js';
 import { CappedArrayStack } from '../../helpers/cappedArrayStack.js';
 import { UsagePointBaseStatus } from '../models/usagePointBaseStatus.js';
-import { sanitizeFetchError } from '../../helpers/sanitizeFetchError.js';
+import { sanitizeRequestError } from '../../helpers/sanitizeRequestError.js';
 import { objectToXml } from './xml.js';
 
 const MIN_INT16 = -32768;
@@ -185,9 +184,7 @@ export abstract class MirrorUsagePointHelperBase<
             this.queueMirrorMeterReadingPost();
         } catch (error) {
             this.logger.debug(
-                error instanceof FetchHttpError
-                    ? sanitizeFetchError(error)
-                    : error,
+                sanitizeRequestError(error),
                 'Failed to create MirrorUsagePoint',
             );
             this.state = { type: 'none' };
@@ -272,6 +269,12 @@ export abstract class MirrorUsagePointHelperBase<
         // without samples, the reading values min/max will be infinity
         // we won't know what reading types we have
         if (samples.length > 0) {
+            const readingTimePeriod = getReadingTimePeriod({
+                samples,
+                currentIntervalStart: interval.start,
+                intervalSeconds: interval.intervalSeconds,
+            });
+
             const reading = this.getReadingFromSamples(samples);
             const mirrorMeterReadings = this.getReadingValues({
                 reading,
@@ -300,10 +303,7 @@ export abstract class MirrorUsagePointHelperBase<
                         Reading: {
                             value: scaledReadingValue.value,
 
-                            timePeriod: {
-                                start: interval.start,
-                                duration: interval.intervalSeconds,
-                            },
+                            timePeriod: readingTimePeriod,
                         },
                         ReadingType: {
                             ...readingDefinition.ReadingType,
@@ -390,9 +390,7 @@ export abstract class MirrorUsagePointHelperBase<
             },
         );
 
-        const locationHeader = response.headers['location'] as
-            | string
-            | undefined;
+        const locationHeader = response.headers.location;
 
         if (!locationHeader) {
             throw new Error('Missing location header');
@@ -420,9 +418,7 @@ export abstract class MirrorUsagePointHelperBase<
                 successCount++;
             } catch (error) {
                 this.logger.debug(
-                    error instanceof FetchHttpError
-                        ? sanitizeFetchError(error)
-                        : error,
+                    sanitizeRequestError(error),
                     'Failed to post MirrorMeterReading',
                 );
                 failCount++;
@@ -468,16 +464,44 @@ export abstract class MirrorUsagePointHelperBase<
             this.state.mirrorUsagePoint.href,
             xml,
             {
-                retry: {
-                    // we know these calls are idempotent so we can retry them
-                    retries: 5,
-                },
+                retry: 'idempotent',
                 signal: this.abortController.signal,
             },
         );
 
         return response;
     }
+}
+
+// the samples being posted belong to intervals that have already completed, so
+// the reported time period is the span ending at the current tick, not the tick
+// itself. labelling readings with the current interval places every value one
+// interval into the future. a post that catches up on more than one interval
+// (for example after a failed post) covers the whole span.
+export function getReadingTimePeriod({
+    samples,
+    currentIntervalStart,
+    intervalSeconds,
+}: {
+    samples: SampleBase[];
+    currentIntervalStart: Date;
+    intervalSeconds: number;
+}) {
+    const oldestSample = samples.reduce((oldest, sample) =>
+        sample.date < oldest.date ? sample : oldest,
+    );
+
+    const start = getUtcTickStart({
+        intervalSeconds,
+        date: oldestSample.date,
+    });
+
+    return {
+        start,
+        duration: Math.round(
+            (currentIntervalStart.getTime() - start.getTime()) / 1_000,
+        ),
+    };
 }
 
 export function scaleReadingValueToInt16({
