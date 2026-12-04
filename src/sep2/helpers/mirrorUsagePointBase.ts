@@ -1,6 +1,4 @@
 import type { Logger } from 'pino';
-import { isNetworkError, isRetryableError } from 'axios-retry';
-import { AxiosError } from 'axios';
 import {
     getMillisecondsToNextUtcIntervalTick,
     getUtcTickStart,
@@ -22,7 +20,7 @@ import type { SampleBase } from '../../coordinator/helpers/sampleBase.js';
 import { objectEntriesWithType } from '../../helpers/object.js';
 import { CappedArrayStack } from '../../helpers/cappedArrayStack.js';
 import { UsagePointBaseStatus } from '../models/usagePointBaseStatus.js';
-import { sanitizeAxiosError } from '../../helpers/sanitizeAxiosError.js';
+import { sanitizeRequestError } from '../../helpers/sanitizeRequestError.js';
 import { objectToXml } from './xml.js';
 
 const MIN_INT16 = -32768;
@@ -186,7 +184,7 @@ export abstract class MirrorUsagePointHelperBase<
             this.queueMirrorMeterReadingPost();
         } catch (error) {
             this.logger.debug(
-                error instanceof AxiosError ? sanitizeAxiosError(error) : error,
+                sanitizeRequestError(error),
                 'Failed to create MirrorUsagePoint',
             );
             this.state = { type: 'none' };
@@ -392,9 +390,7 @@ export abstract class MirrorUsagePointHelperBase<
             },
         );
 
-        const locationHeader = response.headers['location'] as
-            | string
-            | undefined;
+        const locationHeader = response.headers.location;
 
         if (!locationHeader) {
             throw new Error('Missing location header');
@@ -422,9 +418,7 @@ export abstract class MirrorUsagePointHelperBase<
                 successCount++;
             } catch (error) {
                 this.logger.debug(
-                    error instanceof AxiosError
-                        ? sanitizeAxiosError(error)
-                        : error,
+                    sanitizeRequestError(error),
                     'Failed to post MirrorMeterReading',
                 );
                 failCount++;
@@ -470,13 +464,7 @@ export abstract class MirrorUsagePointHelperBase<
             this.state.mirrorUsagePoint.href,
             xml,
             {
-                'axios-retry': {
-                    // by default axios-retry will not retry POST errors
-                    // we know these calls are idempotent so we can retry them
-                    retryCondition: (error) => {
-                        return isNetworkError(error) || isRetryableError(error);
-                    },
-                },
+                retry: 'idempotent',
                 signal: this.abortController.signal,
             },
         );

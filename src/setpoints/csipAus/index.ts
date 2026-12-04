@@ -1,5 +1,4 @@
 import type { Logger } from 'pino';
-import { AxiosError } from 'axios';
 import type {
     InverterControlLimit,
     SupportedControlTypes,
@@ -10,7 +9,7 @@ import { env } from '../../helpers/env.js';
 import { writeControlLimit } from '../../helpers/influxdb.js';
 import { pinoLogger } from '../../helpers/logger.js';
 import { numberWithPow10 } from '../../helpers/number.js';
-import { sanitizeAxiosError } from '../../helpers/sanitizeAxiosError.js';
+import { sanitizeRequestError } from '../../helpers/sanitizeRequestError.js';
 import { getSep2Certificate } from '../../helpers/sep2Cert.js';
 import type { SiteSample } from '../../meters/siteSample.js';
 import { SEP2Client } from '../../sep2/client.js';
@@ -183,7 +182,7 @@ export class CsipAusSetpoint implements SetpointType {
         // discovery from the device capability document.
         this.sep2Client.on('forbiddenError', (error) => {
             this.scheduleRediscover({
-                reason: `${error.config?.method?.toUpperCase() ?? 'request'} ${error.config?.url ?? 'unknown url'} returned 403`,
+                reason: `${error.options.method} ${error.options.url?.toString() ?? 'unknown url'} returned 403`,
             });
         });
 
@@ -298,9 +297,7 @@ export class CsipAusSetpoint implements SetpointType {
                 // never let a discovery failure become an unhandled rejection,
                 // which would take down the process
                 this.logger.error(
-                    error instanceof AxiosError
-                        ? sanitizeAxiosError(error)
-                        : error,
+                    sanitizeRequestError(error),
                     'Failed to handle SEP2 end device list',
                 );
             });
@@ -675,9 +672,7 @@ export class CsipAusSetpoint implements SetpointType {
             signal,
         });
 
-        const locationHeader = response.headers['location'] as
-            | string
-            | undefined;
+        const locationHeader = response.headers.location;
 
         if (!locationHeader) {
             throw new Error('Missing location header');

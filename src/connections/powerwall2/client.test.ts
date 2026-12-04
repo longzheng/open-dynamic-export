@@ -1,4 +1,12 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+    afterAll,
+    afterEach,
+    beforeAll,
+    beforeEach,
+    describe,
+    expect,
+    it,
+} from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import loginBasicJson from '../../../tests/tesla/powerwall2/mocks/loginBasic.json' with { type: 'json' };
@@ -43,6 +51,8 @@ describe('Powerwall2Client', () => {
         });
     });
 
+    afterEach(() => mockServer.resetHandlers());
+
     //  Close server after all tests
     afterAll(() => mockServer.close());
 
@@ -60,6 +70,39 @@ describe('Powerwall2Client', () => {
         });
 
         expect(result.percentage).toBe(80.87499075192977);
+    });
+
+    it('refreshes the token after a non-JSON authorization error', async () => {
+        const signal = new AbortController().signal;
+        await power2Client.getSoe({ signal });
+
+        let refreshes = 0;
+        const cookies: (string | null)[] = [];
+        mockServer.use(
+            http.post(`https://${mockIp}/api/login/Basic`, () => {
+                refreshes++;
+                return HttpResponse.json({ token: 'refreshed' });
+            }),
+            http.get(
+                `https://${mockIp}/api/system_status/soe`,
+                ({ request }) => {
+                    const cookie = request.headers.get('cookie');
+                    cookies.push(cookie);
+                    return cookie === 'AuthCookie=refreshed'
+                        ? HttpResponse.json({ percentage: 80 })
+                        : HttpResponse.text('Unauthorized', { status: 401 });
+                },
+            ),
+        );
+
+        await expect(power2Client.getSoe({ signal })).resolves.toEqual({
+            percentage: 80,
+        });
+        expect(refreshes).toBe(1);
+        expect(cookies).toEqual([
+            `AuthCookie=${loginBasicJson.token}`,
+            'AuthCookie=refreshed',
+        ]);
     });
 
     it('can get meter site for three phase', async () => {

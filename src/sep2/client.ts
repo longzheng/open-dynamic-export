@@ -1,10 +1,10 @@
+import { Agent as HttpAgent } from 'node:http';
 import * as https from 'node:https';
 import { createHash } from 'node:crypto';
 import EventEmitter from 'node:events';
-import type { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios';
-import axios, { AxiosError } from 'axios';
+import got, { HTTPError, type Got } from 'got';
 import { parseStringPromise } from 'xml2js';
-import axiosRetry, { exponentialDelay } from 'axios-retry';
+import { getHttpAgentOptions } from '../helpers/httpAgentOptions.js';
 import { numberToHex } from '../helpers/number.js';
 import {
     getCertificateFingerprint,
@@ -14,12 +14,30 @@ import {
 import type { RoleFlagsType } from './models/roleFlagsType.js';
 
 const USER_AGENT = 'open-dynamic-export';
+const SERVER_ERROR_STATUS_CODES = Array.from(
+    { length: 100 },
+    (_, i) => 500 + i,
+);
+const RETRYABLE_STATUS_CODES = [429, ...SERVER_ERROR_STATUS_CODES];
+const EVENT_RESPONSE_RETRYABLE_STATUS_CODES = Array.from(
+    { length: 200 },
+    (_, i) => 400 + i,
+).filter((statusCode) => statusCode !== 403);
+
+export type SEP2RequestOptions = {
+    signal?: AbortSignal;
+    searchParams?: Record<string, string>;
+};
+
+export type SEP2PostOptions = SEP2RequestOptions & {
+    retry?: 'idempotent' | { until: Date };
+};
 
 // the server responds with 403 Forbidden when our certificate may no longer
 // access a resource, which happens when the server forgets our EndDevice
 // registration (for example when a CSIP-AUS test harness finalises a run)
 export type SEP2ClientEvents = {
-    forbiddenError: [AxiosError];
+    forbiddenError: [HTTPError];
 };
 
 export class SEP2Client extends EventEmitter<SEP2ClientEvents> {
@@ -27,7 +45,7 @@ export class SEP2Client extends EventEmitter<SEP2ClientEvents> {
     public readonly pen: string;
     public readonly lfdi: string;
     public readonly sfdi: string;
-    private readonly axiosInstance: AxiosInstance;
+    private readonly httpClient: Got;
 
     constructor({
         host,
@@ -50,75 +68,97 @@ export class SEP2Client extends EventEmitter<SEP2ClientEvents> {
         this.lfdi = getCertificateLfdi(certificateFingerprint);
         this.sfdi = getCertificateSfdi(certificateFingerprint);
 
-        const axiosClient = axios.create({
-            baseURL: this.host,
+        const agentOptions = getHttpAgentOptions();
+        this.httpClient = got.extend({
             headers: {
                 'User-Agent': USER_AGENT,
                 Accept: 'application/sep+xml',
                 'Content-Type': 'application/sep+xml',
             },
-            httpsAgent: new https.Agent({
-                cert,
-                key,
-                // the device certificate will have the full chain
-                ca: cert,
-                // ignore certificate errors
-                rejectUnauthorized: false,
-                // the IEEE2023.5 certifiate does not have the host name as the certificate altnames
-                // bypass the server identity check
-                checkServerIdentity: () => undefined,
-            }),
+            agent: {
+                http: new HttpAgent(agentOptions),
+                https: new https.Agent({
+                    ...agentOptions,
+                    cert,
+                    key,
+                    // the device certificate will have the full chain
+                    ca: cert,
+                    // the IEEE 2030.5 certificate may be untrusted or have no matching hostname
+                    rejectUnauthorized: false,
+                    checkServerIdentity: () => undefined,
+                }),
+            },
+            hooks: {
+                beforeError: [
+                    (error) => {
+                        if (
+                            error instanceof HTTPError &&
+                            error.response.statusCode === 403
+                        ) {
+                            this.emit('forbiddenError', error);
+                        }
+                        return error;
+                    },
+                ],
+            },
         });
-
-        // exponential backoff retry
-        axiosRetry(axiosClient, {
-            retries: 5,
-            retryDelay: (retryCount, error) =>
-                exponentialDelay(retryCount, error, 100),
-        });
-
-        // surface 403 Forbidden so the caller can re-run discovery and
-        // re-register, rather than retrying a dead href forever
-        axiosClient.interceptors.response.use(undefined, (error: unknown) => {
-            if (error instanceof AxiosError && error.response?.status === 403) {
-                this.emit('forbiddenError', error);
-            }
-
-            throw error;
-        });
-
-        this.axiosInstance = axiosClient;
     }
 
-    async get(
-        link: string,
-        options?: AxiosRequestConfig<never>,
-    ): Promise<unknown> {
-        const url = `${this.host}${link}`;
-        const response = await this.axiosInstance.get<string>(url, options);
+    async get(link: string, options?: SEP2RequestOptions): Promise<unknown> {
+        const response = await this.request('GET', link, options);
 
-        return await parseStringPromise(response.data);
+        return await parseStringPromise(response.body);
     }
 
-    async post<T>(
-        link: string,
-        data: T,
-        options?: AxiosRequestConfig<T>,
-    ): Promise<AxiosResponse> {
-        const url = `${this.host}${link}`;
-        const response = await this.axiosInstance.post(url, data, options);
-        return response;
+    async post(link: string, body: string, options?: SEP2PostOptions) {
+        return await this.request('POST', link, options, body);
     }
 
-    async put<T>(
-        link: string,
-        data: T,
-        options?: AxiosRequestConfig<T>,
-    ): Promise<AxiosResponse> {
-        const url = `${this.host}${link}`;
-        const response = await this.axiosInstance.put(url, data, options);
+    async put(link: string, body: string, options?: SEP2RequestOptions) {
+        return await this.request('PUT', link, options, body);
+    }
 
-        return response;
+    private request(
+        method: 'GET' | 'POST' | 'PUT',
+        link: string,
+        { signal, searchParams, retry }: SEP2PostOptions = {},
+        body?: string,
+    ) {
+        const url = new URL(`${this.host}${link}`);
+        for (const [name, value] of Object.entries(searchParams ?? {})) {
+            url.searchParams.append(name, value);
+        }
+
+        const retryUntil =
+            typeof retry === 'object' ? retry.until.getTime() : undefined;
+        let statusCodes = RETRYABLE_STATUS_CODES;
+        if (retryUntil !== undefined) {
+            statusCodes = EVENT_RESPONSE_RETRYABLE_STATUS_CODES;
+        } else if (method === 'POST' && retry !== 'idempotent') {
+            // Ordinary POSTs can retry transport errors, but only an explicit
+            // opt-in permits sending them again after an HTTP error response.
+            statusCodes = [];
+        }
+
+        return this.httpClient(url, {
+            method,
+            body,
+            signal,
+            retry: {
+                limit: retryUntil === undefined ? 5 : Infinity,
+                methods: ['GET', 'POST', 'PUT'],
+                statusCodes,
+                calculateDelay: ({ attemptCount, retryAfter }) => {
+                    const backoff = Math.min(2 ** attemptCount * 100, 30_000);
+                    const delay = Math.max(backoff, retryAfter ?? 0);
+                    const delayWithJitter = delay * (1 + Math.random() * 0.2);
+                    return retryUntil !== undefined &&
+                        Date.now() + delayWithJitter >= retryUntil
+                        ? 0
+                        : delayWithJitter;
+                },
+            },
+        });
     }
 
     // From the SEP2 Client Handbook

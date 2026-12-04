@@ -1,24 +1,26 @@
 import * as https from 'node:https';
 import type { Logger } from 'pino';
-import type { AxiosRequestConfig, AxiosInstance } from 'axios';
-import axios, { AxiosError } from 'axios';
+import got, { HTTPError, type Got } from 'got';
 import * as v from 'valibot';
+import { getHttpAgentOptions } from '../../helpers/httpAgentOptions.js';
 import { pinoLogger } from '../../helpers/logger.js';
-import { sanitizeAxiosError } from '../../helpers/sanitizeAxiosError.js';
+import { sanitizeRequestError } from '../../helpers/sanitizeRequestError.js';
 import {
     meterAggregatesSchema,
     metersSiteSchema,
     systemStatusSoeSchema,
 } from './api.js';
 
+type CachedToken = { type: 'cached'; value: string };
+
 export class Powerwall2Client {
-    private logger: Logger;
-    private axiosInstance: AxiosInstance;
-    private password: string;
+    private readonly logger: Logger;
+    private readonly httpClient: Got;
+    private readonly password: string;
     private token:
         | { type: 'none' }
-        | { type: 'fetching'; promise: Promise<string> }
-        | { type: 'cached'; token: string } = { type: 'none' };
+        | { type: 'fetching'; promise: Promise<CachedToken> }
+        | CachedToken = { type: 'none' };
 
     constructor({
         ip,
@@ -33,12 +35,16 @@ export class Powerwall2Client {
 
         this.logger = pinoLogger.child({ module: 'Powerwall2' });
 
-        this.axiosInstance = axios.create({
-            baseURL: `https://${ip}`,
-            httpsAgent: new https.Agent({
-                rejectUnauthorized: false,
-            }),
-            timeout: timeoutSeconds * 1000,
+        this.httpClient = got.extend({
+            prefixUrl: `https://${ip}`,
+            agent: {
+                https: new https.Agent({
+                    ...getHttpAgentOptions(),
+                    rejectUnauthorized: false,
+                }),
+            },
+            timeout: { request: timeoutSeconds * 1000 || undefined },
+            retry: { limit: 0 },
         });
 
         // prefetch token
@@ -48,7 +54,7 @@ export class Powerwall2Client {
     }
 
     public async getMeterAggregates({ signal }: { signal: AbortSignal }) {
-        const response = await this.get('/api/meters/aggregates', { signal });
+        const response = await this.get('api/meters/aggregates', signal);
 
         const data = v.parse(meterAggregatesSchema, response);
 
@@ -56,7 +62,7 @@ export class Powerwall2Client {
     }
 
     public async getSoe({ signal }: { signal: AbortSignal }) {
-        const response = await this.get('/api/system_status/soe', { signal });
+        const response = await this.get('api/system_status/soe', signal);
 
         const data = v.parse(systemStatusSoeSchema, response);
 
@@ -64,46 +70,48 @@ export class Powerwall2Client {
     }
 
     public async getMetersSite({ signal }: { signal: AbortSignal }) {
-        const response = await this.get('/api/meters/site', { signal });
+        const response = await this.get('api/meters/site', signal);
 
         const data = v.parse(metersSiteSchema, response);
 
         return data;
     }
 
-    private async getToken() {
+    private async getToken(): Promise<CachedToken> {
         switch (this.token.type) {
             case 'cached':
-                return this.token.token;
+                return this.token;
             case 'fetching':
                 return this.token.promise;
             case 'none': {
                 const promise = (async () => {
                     try {
-                        const response = await this.axiosInstance.post(
-                            `/api/login/Basic`,
-                            {
-                                username: 'customer',
-                                // the email doesn't seem to actually matter when logging in as customer
-                                email: 'a@a.com',
-                                password: this.password,
-                            },
+                        const response = await this.httpClient
+                            .post('api/login/Basic', {
+                                json: {
+                                    username: 'customer',
+                                    // the email doesn't seem to actually matter when logging in as customer
+                                    email: 'a@a.com',
+                                    password: this.password,
+                                },
+                            })
+                            .json();
+
+                        const { token } = v.parse(
+                            v.object({ token: v.string() }),
+                            response,
                         );
 
-                        // oxlint-disable-next-line @typescript-eslint/no-unsafe-member-access
-                        const token = response.data.token as string;
+                        const cachedToken: CachedToken = {
+                            type: 'cached',
+                            value: token,
+                        };
+                        this.token = cachedToken;
 
-                        this.token = { type: 'cached', token };
-
-                        return token;
+                        return cachedToken;
                     } catch (error) {
                         this.logger.error(
-                            {
-                                error:
-                                    error instanceof AxiosError
-                                        ? sanitizeAxiosError(error)
-                                        : error,
-                            },
+                            { error: sanitizeRequestError(error) },
                             'Powerwall2 login error',
                         );
 
@@ -122,39 +130,36 @@ export class Powerwall2Client {
 
     private async get(
         url: string,
-        options?: Omit<AxiosRequestConfig<never>, 'headers'>,
-        retryCount = 0,
+        signal: AbortSignal,
+        canRefreshToken = true,
     ): Promise<unknown> {
+        const token = await this.getToken();
         try {
-            const response = await this.axiosInstance.get<string>(url, {
-                ...options,
-                headers: {
-                    Cookie: `AuthCookie=${await this.getToken()}`,
-                },
-            });
-
-            return response.data;
+            return await this.httpClient
+                .get(url, {
+                    signal,
+                    headers: { Cookie: `AuthCookie=${token.value}` },
+                })
+                .json();
         } catch (error) {
-            if (error instanceof AxiosError && error.response) {
-                this.logger.error(error, 'Powerwall2 API get error');
+            if (error instanceof HTTPError) {
+                this.logger.error(
+                    sanitizeRequestError(error),
+                    'Powerwall2 API get error',
+                );
 
                 // permissions error
-                if (
-                    error.response.status >= 400 &&
-                    error.response.status < 500 &&
-                    retryCount < 1
-                ) {
-                    this.logger.info('Refreshing Powerwall2 token');
-
-                    // refresh token and retry request
-                    this.token = { type: 'none' };
-                    await this.getToken();
+                const status = error.response.statusCode;
+                if (canRefreshToken && status >= 400 && status < 500) {
+                    // Reuse a refresh already started by another request.
+                    if (this.token === token) {
+                        this.logger.info('Refreshing Powerwall2 token');
+                        this.token = { type: 'none' };
+                    }
 
                     this.logger.info('Retrying Powerwall2 API get');
-                    return this.get(url, options, retryCount + 1);
+                    return this.get(url, signal, false);
                 }
-
-                throw error;
             }
 
             throw error;

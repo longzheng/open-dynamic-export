@@ -1,9 +1,8 @@
 import EventEmitter from 'events';
-import { AxiosError } from 'axios';
 import type { PollRate } from '../models/pollRate.js';
 import type { SEP2Client } from '../client.js';
 import { pinoLogger } from '../../helpers/logger.js';
-import { sanitizeAxiosError } from '../../helpers/sanitizeAxiosError.js';
+import { sanitizeRequestError } from '../../helpers/sanitizeRequestError.js';
 
 export abstract class PollableResource<
     ResponseType extends { pollRate: PollRate },
@@ -61,9 +60,7 @@ export abstract class PollableResource<
                 }
 
                 pinoLogger.error(
-                    error instanceof AxiosError
-                        ? sanitizeAxiosError(error)
-                        : error,
+                    sanitizeRequestError(error),
                     'Failed to poll resource',
                 );
                 this.emit('pollError', error);
