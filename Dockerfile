@@ -47,4 +47,4 @@ RUN --mount=type=bind,source=package.json,target=package.json \
 EXPOSE 3000
 
 # Run the application.
-CMD ["pnpm", "start"]
+CMD ["node", "dist/app.js"]
