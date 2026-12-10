@@ -13,6 +13,7 @@ export abstract class PollableResource<
     private client: SEP2Client;
     private url: string;
     private defaultPollRateSeconds: number;
+    private lastResponsePollRate: PollRate = null;
     private pollTimerId: NodeJS.Timeout | null = null;
     private abortController: AbortController;
 
@@ -74,10 +75,12 @@ export abstract class PollableResource<
         }
 
         if (response) {
+            this.lastResponsePollRate = response.pollRate;
             this.emit('data', response);
         }
 
-        const pollRate = response?.pollRate || this.defaultPollRateSeconds;
+        const pollRate =
+            this.lastResponsePollRate || this.defaultPollRateSeconds;
 
         // schedule next poll
         this.pollTimerId = setTimeout(() => {
