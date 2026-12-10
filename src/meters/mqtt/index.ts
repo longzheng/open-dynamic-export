@@ -2,12 +2,17 @@ import mqtt from 'mqtt';
 import * as v from 'valibot';
 import type { Config } from '../../helpers/configSchema.js';
 import { SiteSamplePollerBase } from '../siteSamplePollerBase.js';
-import type { SiteSampleData, SiteSample } from '../siteSample.js';
+import type { SiteSample } from '../siteSample.js';
 import { siteSampleDataSchema } from '../siteSample.js';
+
+const mqttSiteSampleSchema = v.object({
+    ...siteSampleDataSchema.entries,
+    date: v.optional(v.unknown()),
+});
 
 export class MqttSiteSamplePoller extends SiteSamplePollerBase {
     private client: mqtt.MqttClient;
-    private cachedMessage: SiteSampleData | null = null;
+    private cachedMessage: SiteSample | null = null;
 
     constructor({
         mqttConfig,
@@ -31,7 +36,7 @@ export class MqttSiteSamplePoller extends SiteSamplePollerBase {
         this.client.on('message', (_topic, message) => {
             const data = message.toString();
 
-            const result = v.safeParse(siteSampleDataSchema, JSON.parse(data));
+            const result = v.safeParse(mqttSiteSampleSchema, JSON.parse(data));
 
             if (!result.success) {
                 this.logger.error(
@@ -41,19 +46,32 @@ export class MqttSiteSamplePoller extends SiteSamplePollerBase {
                 return;
             }
 
-            this.cachedMessage = result.output;
+            const { date, ...sample } = result.output;
+            const sampleTime =
+                typeof date === 'string' ? Date.parse(date) : NaN;
+            this.cachedMessage = {
+                ...sample,
+                date: Number.isFinite(sampleTime)
+                    ? new Date(sampleTime)
+                    : new Date(),
+            };
         });
 
         void this.startPolling();
     }
 
     // oxlint-disable-next-line @typescript-eslint/require-await
-    override async getSiteSample(): Promise<SiteSample> {
+    override async getSiteSample(): Promise<SiteSample & { observedAt: Date }> {
         if (!this.cachedMessage) {
             throw new Error('No site sample data on MQTT');
         }
 
-        return { date: new Date(), ...this.cachedMessage };
+        return {
+            ...this.cachedMessage,
+            // Keep periodic control samples and expose the underlying reading time.
+            date: new Date(),
+            observedAt: this.cachedMessage.date,
+        };
     }
 
     override onDestroy() {

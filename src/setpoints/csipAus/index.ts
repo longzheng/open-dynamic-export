@@ -36,6 +36,7 @@ import { RampRateHelper } from '../../sep2/helpers/rampRate.js';
 import { RegistrationHelper } from '../../sep2/helpers/registration.js';
 import { TimeHelper } from '../../sep2/helpers/time.js';
 import { objectToXml } from '../../sep2/helpers/xml.js';
+import type { ActivePower } from '../../sep2/models/activePower.js';
 import { generateConnectionPointResponse } from '../../sep2/models/connectionPoint.js';
 import {
     generateEndDeviceResponse,
@@ -49,6 +50,16 @@ export type CsipAusControlSchedules = Record<
     SupportedControlTypes,
     RandomizedControlSchedule[]
 >;
+
+export type CsipAusDefaultLimits = Partial<
+    Pick<InverterControlLimit, SupportedControlTypes>
+> & { source: 'defaultDerControl' | 'fixedDefault' };
+
+function getLimitWatts(control: ActivePower | undefined): number | undefined {
+    return control
+        ? numberWithPow10(control.value, control.multiplier)
+        : undefined;
+}
 
 // how long to wait after a 403 before re-running discovery, so a burst of 403s
 // from several resources collapses into a single recovery
@@ -461,6 +472,41 @@ export class CsipAusSetpoint implements SetpointType {
         return this.rampRateHelper.getDerSettingsSetGradW();
     }
 
+    getDefaultLimits(): CsipAusDefaultLimits | null {
+        const schedulers = this.schedulerByControlType;
+        const exportFallback =
+            schedulers.opModExpLimW.getFallbackControlBaseValue();
+
+        if (exportFallback.type === 'none') {
+            const fixedDefault = this.csipAusConfig.fixedDefault;
+            return fixedDefault
+                ? {
+                      source: 'fixedDefault',
+                      opModExpLimW: fixedDefault.exportLimitWatts,
+                      opModImpLimW: fixedDefault.importLimitWatts,
+                  }
+                : null;
+        }
+
+        return {
+            source: 'defaultDerControl',
+            opModExpLimW: getLimitWatts(exportFallback.control),
+            opModGenLimW: getLimitWatts(
+                schedulers.opModGenLimW.getFallbackControlBaseValue().control,
+            ),
+            opModImpLimW: getLimitWatts(
+                schedulers.opModImpLimW.getFallbackControlBaseValue().control,
+            ),
+            opModLoadLimW: getLimitWatts(
+                schedulers.opModLoadLimW.getFallbackControlBaseValue().control,
+            ),
+            opModEnergize:
+                schedulers.opModEnergize.getFallbackControlBaseValue().control,
+            opModConnect:
+                schedulers.opModConnect.getFallbackControlBaseValue().control,
+        };
+    }
+
     getStatus() {
         return {
             connected: this.connected,
@@ -496,12 +542,7 @@ export class CsipAusSetpoint implements SetpointType {
                     case 'default': {
                         return {
                             type: opModExpLimW.type,
-                            value: opModExpLimW.control
-                                ? numberWithPow10(
-                                      opModExpLimW.control.value,
-                                      opModExpLimW.control.multiplier,
-                                  )
-                                : undefined,
+                            value: getLimitWatts(opModExpLimW.control),
                             rampTimeSeconds: rampTmsToSeconds(
                                 opModExpLimW.rampTms,
                             ),
@@ -527,12 +568,7 @@ export class CsipAusSetpoint implements SetpointType {
                     case 'default': {
                         return {
                             type: opModGenLimW.type,
-                            value: opModGenLimW.control
-                                ? numberWithPow10(
-                                      opModGenLimW.control.value,
-                                      opModGenLimW.control.multiplier,
-                                  )
-                                : undefined,
+                            value: getLimitWatts(opModGenLimW.control),
                             rampTimeSeconds: rampTmsToSeconds(
                                 opModGenLimW.rampTms,
                             ),
@@ -554,12 +590,7 @@ export class CsipAusSetpoint implements SetpointType {
                     case 'default': {
                         return {
                             type: opModImpLimW.type,
-                            value: opModImpLimW.control
-                                ? numberWithPow10(
-                                      opModImpLimW.control.value,
-                                      opModImpLimW.control.multiplier,
-                                  )
-                                : undefined,
+                            value: getLimitWatts(opModImpLimW.control),
                             rampTimeSeconds: rampTmsToSeconds(
                                 opModImpLimW.rampTms,
                             ),
@@ -585,12 +616,7 @@ export class CsipAusSetpoint implements SetpointType {
                     case 'default': {
                         return {
                             type: opModLoadLimW.type,
-                            value: opModLoadLimW.control
-                                ? numberWithPow10(
-                                      opModLoadLimW.control.value,
-                                      opModLoadLimW.control.multiplier,
-                                  )
-                                : undefined,
+                            value: getLimitWatts(opModLoadLimW.control),
                             rampTimeSeconds: rampTmsToSeconds(
                                 opModLoadLimW.rampTms,
                             ),

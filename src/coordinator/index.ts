@@ -5,6 +5,7 @@ import {
     writeSiteSamplePoints,
 } from '../helpers/influxdb.js';
 import type { SiteSamplePollerBase } from '../meters/siteSamplePollerBase.js';
+import type { SiteSample } from '../meters/siteSample.js';
 import {
     getSetpoints,
     destroySetpoints,
@@ -13,6 +14,7 @@ import {
 import { InvertersPoller } from './helpers/inverterSample.js';
 import { getSiteSamplePollerInstance } from './helpers/siteSample.js';
 import { InverterController } from './helpers/inverterController.js';
+import { Publish } from './helpers/publish.js';
 
 const logger = pinoLogger.child({ module: 'coordinator' });
 
@@ -37,13 +39,24 @@ export function createCoordinator(): Coordinator {
     const setpoints = getSetpoints({
         config,
     });
+    const publish = new Publish({ config });
 
     const inverterController = new InverterController({
         config,
         setpoints,
+        publish,
         onControl: (InverterController) =>
             invertersPoller.onControl(InverterController),
     });
+
+    let latestSiteReading: SiteSample | null = null;
+    const publishMeters = () => {
+        publish.onMeters({
+            site: latestSiteReading,
+            derSample: invertersPoller.getDerSampleCache,
+            loadWatts: inverterController.getLoadWatts,
+        });
+    };
 
     invertersPoller.on('data', (derSample) => {
         writeDerSamplePoints(derSample);
@@ -51,14 +64,17 @@ export function createCoordinator(): Coordinator {
         setpoints.csipAus?.onDerSample(derSample);
 
         inverterController.updateDerSample(derSample);
+        publishMeters();
     });
 
-    siteSamplePoller.on('data', ({ siteSample }) => {
+    siteSamplePoller.on('data', ({ siteSample, observedAt }) => {
         writeSiteSamplePoints(siteSample);
+        latestSiteReading = { ...siteSample, date: observedAt };
 
         setpoints.csipAus?.onSiteSample(siteSample);
 
         inverterController.updateSiteSample(siteSample);
+        publishMeters();
     });
 
     return {
@@ -72,6 +88,7 @@ export function createCoordinator(): Coordinator {
             invertersPoller.destroy();
             inverterController.destroy();
             destroySetpoints(setpoints);
+            publish.destroy();
         },
     };
 }

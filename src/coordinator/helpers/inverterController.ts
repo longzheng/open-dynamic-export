@@ -22,7 +22,7 @@ import { CappedArrayStack } from '../../helpers/cappedArrayStack.js';
 import { timeWeightedAverage } from '../../helpers/timeWeightedAverage.js';
 import type { ControlsModel } from '../../connections/sunspec/models/controls.js';
 import type { DerSample } from './derSample.js';
-import { Publish } from './publish.js';
+import type { Publish } from './publish.js';
 
 export type SupportedControlTypes = Extract<
     ControlType,
@@ -102,15 +102,17 @@ export class InverterController {
     constructor({
         config,
         setpoints,
+        publish,
         onControl,
     }: {
         config: Config;
         setpoints: Setpoints;
+        publish: Publish;
         onControl: (
             inverterConfiguration: InverterConfiguration,
         ) => Promise<void>;
     }) {
-        this.publish = new Publish({ config });
+        this.publish = publish;
         this.secondsToSample = config.inverterControl.sampleSeconds;
         this.intervalSeconds = config.inverterControl.intervalSeconds;
         this.batteryChargeBufferWatts =
@@ -186,7 +188,9 @@ export class InverterController {
 
         if (this.setpoints.csipAus && controlLimitsBySetpoint.csipAus) {
             this.publish.onCsipAus({
+                connected: this.setpoints.csipAus.getStatus().connected,
                 limit: controlLimitsBySetpoint.csipAus,
+                defaultLimits: this.setpoints.csipAus.getDefaultLimits(),
                 setGradW: this.setpoints.csipAus.getSetGradW(),
                 schedules: this.setpoints.csipAus.getControlSchedules(),
             });

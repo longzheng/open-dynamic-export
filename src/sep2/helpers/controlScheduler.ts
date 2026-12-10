@@ -245,6 +245,10 @@ export class ControlSchedulerHelper<ControlKey extends ControlType> {
             };
         }
 
+        return this.getFallbackControlBaseValue();
+    }
+
+    getFallbackControlBaseValue(): DERControlBaseValueOfType<ControlKey> {
         switch (this.fallbackControl.type) {
             case 'default': {
                 const controlBase =

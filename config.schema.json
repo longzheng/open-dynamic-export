@@ -693,6 +693,10 @@
             "csipAus": {
               "type": "string",
               "description": "The base topic to publish CSIP-AUS data. Defaults to \"<topic>/csipAus\"."
+            },
+            "meters": {
+              "type": "string",
+              "description": "The topic to publish site, solar and load readings. Defaults to \"<topic>/meters\"."
             }
           },
           "required": [
@@ -702,7 +706,7 @@
         }
       },
       "required": [],
-      "description": "Publish active control limits and schedules"
+      "description": "Publish control limits, schedules and meter readings"
     },
     "battery": {
       "type": "object",
