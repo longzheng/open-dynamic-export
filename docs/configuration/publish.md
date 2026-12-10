@@ -1,6 +1,6 @@
 # Publish
 
-Optionally configure the active limits to be published to an external system.
+Optionally publish active limits and site meter readings to an external system.
 
 [[toc]]
 
@@ -12,9 +12,8 @@ You can access the API documentation/OpenAPI schema at `http://<host>:3000/docs`
 
 ## MQTT
 
-Write active limits and CSIP-AUS data to MQTT topics.
-Published MQTT messages are not retained. Each update is published even if the
-payload has not changed.
+Write active limits, CSIP-AUS data and site meter readings to MQTT topics.
+Published MQTT messages are not retained. Control updates are published even if the payload has not changed.
 
 To configure a MQTT output, add the following property to `config.json`
 
@@ -26,7 +25,8 @@ To configure a MQTT output, add the following property to `config.json`
             "username": "user", // (string) optional: the MQTT broker username
             "password": "password", // (string) optional: the MQTT broker password
             "topic": "limits", // (string) required: the MQTT topic to write active limits to
-            "csipAus": "limits/csipAus" // (string) optional: the MQTT base topic to write CSIP-AUS data to
+            "csipAus": "limits/csipAus", // (string) optional: defaults to <topic>/csipAus
+            "siteSample": "limits/siteSample" // (string) optional: defaults to <topic>/siteSample
         }
     }
     ...
@@ -82,11 +82,13 @@ The active limits MQTT topic will contain a JSON message that meets the followin
 ```
 
 The CSIP-AUS base topic defaults to `<topic>/csipAus`.
-It contains a JSON message with the current CSIP-AUS inverter control limit,
-DERSettings `setGradW` value, and latest scheduled controls:
+It contains the CSIP-AUS connection status, current limit, default limits, DERSettings `setGradW` value, and scheduled controls.
+
+`connected` reflects DeviceCapability polling. ODE can continue publishing the current limit and schedule during a utility connection outage. `defaultLimits` holds the fallback before ramping, even when a scheduled control is active. Its `source` is `defaultDerControl` for a utility default or `fixedDefault` when ODE uses the configured fallback. Unspecified fields are omitted. `defaultLimits` is `null` when no fallback is available.
 
 ```jsonc
 {
+    "connected": true,
     "limit": {
         "source": "csipAus",
         "opModEnergize": true,
@@ -95,6 +97,11 @@ DERSettings `setGradW` value, and latest scheduled controls:
         "opModExpLimW": 5000,
         "opModImpLimW": undefined,
         "opModLoadLimW": undefined,
+    },
+    "defaultLimits": {
+        "source": "defaultDerControl",
+        "opModExpLimW": 1500,
+        "opModImpLimW": 0,
     },
     // DERSettings setGradW in hundredths of a percent per second.
     // 28 means a 0.28% per second active power ramp rate.
@@ -127,3 +134,5 @@ DERSettings `setGradW` value, and latest scheduled controls:
     },
 }
 ```
+
+The site meter topic defaults to `<topic>/siteSample`. Each new reading is published with the same fields as `siteSample` in the coordinator status response. `date` is the reading time in ISO 8601 format. For an MQTT meter that omits the timestamp, ODE uses the time it received the reading. `realPower.net` is in watts, with positive values for grid import and negative values for grid export.

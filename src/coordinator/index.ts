@@ -13,6 +13,7 @@ import {
 import { InvertersPoller } from './helpers/inverterSample.js';
 import { getSiteSamplePollerInstance } from './helpers/siteSample.js';
 import { InverterController } from './helpers/inverterController.js';
+import { Publish } from './helpers/publish.js';
 
 const logger = pinoLogger.child({ module: 'coordinator' });
 
@@ -37,10 +38,12 @@ export function createCoordinator(): Coordinator {
     const setpoints = getSetpoints({
         config,
     });
+    const publish = new Publish({ config });
 
     const inverterController = new InverterController({
         config,
         setpoints,
+        publish,
         onControl: (InverterController) =>
             invertersPoller.onControl(InverterController),
     });
@@ -53,8 +56,9 @@ export function createCoordinator(): Coordinator {
         inverterController.updateDerSample(derSample);
     });
 
-    siteSamplePoller.on('data', ({ siteSample }) => {
+    siteSamplePoller.on('data', ({ siteSample, observedAt }) => {
         writeSiteSamplePoints(siteSample);
+        publish.onSiteSample({ ...siteSample, date: observedAt });
 
         setpoints.csipAus?.onSiteSample(siteSample);
 
@@ -72,6 +76,7 @@ export function createCoordinator(): Coordinator {
             invertersPoller.destroy();
             inverterController.destroy();
             destroySetpoints(setpoints);
+            publish.destroy();
         },
     };
 }

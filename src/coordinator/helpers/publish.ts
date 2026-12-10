@@ -1,6 +1,10 @@
 import mqtt from 'mqtt';
 import type { Config } from '../../helpers/configSchema.js';
-import type { CsipAusControlSchedules } from '../../setpoints/csipAus/index.js';
+import type { SiteSample } from '../../meters/siteSample.js';
+import type {
+    CsipAusControlSchedules,
+    CsipAusDefaultLimits,
+} from '../../setpoints/csipAus/index.js';
 import type {
     ActiveInverterControlLimit,
     InverterControlLimit,
@@ -12,8 +16,10 @@ export class Publish {
               client: mqtt.MqttClient;
               activeInverterControlLimitTopic: string;
               csipAusTopic: string;
+              siteSampleTopic: string;
           }
         | undefined;
+    private lastPublishedSiteSampleTime: number | undefined;
 
     constructor({ config }: { config: Pick<Config, 'publish'> }) {
         if (config.publish?.mqtt) {
@@ -26,6 +32,9 @@ export class Publish {
                 csipAusTopic:
                     config.publish.mqtt.csipAus ??
                     `${config.publish.mqtt.topic}/csipAus`,
+                siteSampleTopic:
+                    config.publish.mqtt.siteSample ??
+                    `${config.publish.mqtt.topic}/siteSample`,
             };
         }
     }
@@ -46,22 +55,45 @@ export class Publish {
     }
 
     onCsipAus({
+        connected,
         limit,
+        defaultLimits,
         setGradW,
         schedules,
     }: {
+        connected: boolean;
         limit: InverterControlLimit;
+        defaultLimits: CsipAusDefaultLimits | null;
         setGradW: number;
         schedules: CsipAusControlSchedules;
     }) {
         if (this.mqtt) {
             const payload = JSON.stringify({
+                connected,
                 limit,
+                defaultLimits,
                 setGradW,
                 schedules,
             });
 
             this.mqtt.client.publish(this.mqtt.csipAusTopic, payload);
         }
+    }
+
+    onSiteSample(siteSample: SiteSample) {
+        const sampleTime = siteSample.date.getTime();
+        if (!this.mqtt || sampleTime === this.lastPublishedSiteSampleTime) {
+            return;
+        }
+
+        this.lastPublishedSiteSampleTime = sampleTime;
+        this.mqtt.client.publish(
+            this.mqtt.siteSampleTopic,
+            JSON.stringify(siteSample),
+        );
+    }
+
+    destroy() {
+        this.mqtt?.client.end();
     }
 }

@@ -379,11 +379,19 @@ A longer time will smooth out load changes but may result in overshoot.`,
                                 'The base topic to publish CSIP-AUS data. Defaults to "<topic>/csipAus".',
                             ),
                         ),
+                        siteSample: v.pipe(
+                            v.optional(v.string()),
+                            v.description(
+                                'The topic to publish site meter readings. Defaults to "<topic>/siteSample".',
+                            ),
+                        ),
                     }),
                 ),
             }),
         ),
-        v.description('Publish active control limits and schedules'),
+        v.description(
+            'Publish control limits, schedules and site meter readings',
+        ),
     ),
     battery: v.pipe(
         v.optional(
