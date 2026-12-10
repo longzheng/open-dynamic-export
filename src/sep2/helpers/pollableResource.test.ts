@@ -176,6 +176,40 @@ describe('PollableResource', () => {
         expect(dataHandler).toHaveBeenCalledWith(mockResponse);
     });
 
+    it('should keep the last poll rate after a failed poll', async () => {
+        const mockResponse: MockResponse = {
+            hello: 'world',
+            pollRate: 60,
+        };
+        const getSpy = vi
+            .fn<() => Promise<MockResponse>>()
+            .mockResolvedValueOnce(mockResponse)
+            .mockRejectedValueOnce(new Error('Server unavailable'))
+            .mockResolvedValue(mockResponse);
+
+        class MockPollableResource extends PollableResource<MockResponse> {
+            async get(): Promise<MockResponse> {
+                return getSpy();
+            }
+        }
+
+        const pollableResource = new MockPollableResource({
+            client: sep2Client,
+            url: 'http://example.com',
+            defaultPollRateSeconds: 300,
+        });
+
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(getSpy).toHaveBeenCalledTimes(2);
+
+        await vi.advanceTimersByTimeAsync(59_999);
+        expect(getSpy).toHaveBeenCalledTimes(2);
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(getSpy).toHaveBeenCalledTimes(3);
+        pollableResource.destroy();
+    });
+
     it('should cancel poll timer when destroy is called during a running poll', async () => {
         const mockResponse: MockResponse = {
             hello: 'world',
