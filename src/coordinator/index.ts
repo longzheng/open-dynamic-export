@@ -5,6 +5,7 @@ import {
     writeSiteSamplePoints,
 } from '../helpers/influxdb.js';
 import type { SiteSamplePollerBase } from '../meters/siteSamplePollerBase.js';
+import type { SiteSample } from '../meters/siteSample.js';
 import {
     getSetpoints,
     destroySetpoints,
@@ -48,21 +49,32 @@ export function createCoordinator(): Coordinator {
             invertersPoller.onControl(InverterController),
     });
 
+    let latestSiteReading: SiteSample | null = null;
+    const publishMeters = () => {
+        publish.onMeters({
+            site: latestSiteReading,
+            derSample: invertersPoller.getDerSampleCache,
+            loadWatts: inverterController.getLoadWatts,
+        });
+    };
+
     invertersPoller.on('data', (derSample) => {
         writeDerSamplePoints(derSample);
 
         setpoints.csipAus?.onDerSample(derSample);
 
         inverterController.updateDerSample(derSample);
+        publishMeters();
     });
 
     siteSamplePoller.on('data', ({ siteSample, observedAt }) => {
         writeSiteSamplePoints(siteSample);
-        publish.onSiteSample({ ...siteSample, date: observedAt });
+        latestSiteReading = { ...siteSample, date: observedAt };
 
         setpoints.csipAus?.onSiteSample(siteSample);
 
         inverterController.updateSiteSample(siteSample);
+        publishMeters();
     });
 
     return {

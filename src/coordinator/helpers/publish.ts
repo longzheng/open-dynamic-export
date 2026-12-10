@@ -1,6 +1,7 @@
 import mqtt from 'mqtt';
 import type { Config } from '../../helpers/configSchema.js';
 import type { SiteSample } from '../../meters/siteSample.js';
+import type { DerSample } from './derSample.js';
 import type {
     CsipAusControlSchedules,
     CsipAusDefaultLimits,
@@ -16,10 +17,10 @@ export class Publish {
               client: mqtt.MqttClient;
               activeInverterControlLimitTopic: string;
               csipAusTopic: string;
-              siteSampleTopic: string;
+              metersTopic: string;
           }
         | undefined;
-    private lastPublishedSiteSampleTime: number | undefined;
+    private lastPublishedMeters: string | undefined;
 
     constructor({ config }: { config: Pick<Config, 'publish'> }) {
         if (config.publish?.mqtt) {
@@ -32,9 +33,9 @@ export class Publish {
                 csipAusTopic:
                     config.publish.mqtt.csipAus ??
                     `${config.publish.mqtt.topic}/csipAus`,
-                siteSampleTopic:
-                    config.publish.mqtt.siteSample ??
-                    `${config.publish.mqtt.topic}/siteSample`,
+                metersTopic:
+                    config.publish.mqtt.meters ??
+                    `${config.publish.mqtt.topic}/meters`,
             };
         }
     }
@@ -80,17 +81,44 @@ export class Publish {
         }
     }
 
-    onSiteSample(siteSample: SiteSample) {
-        const sampleTime = siteSample.date.getTime();
-        if (!this.mqtt || sampleTime === this.lastPublishedSiteSampleTime) {
+    onMeters({
+        site,
+        derSample,
+        loadWatts,
+    }: {
+        site: SiteSample | null;
+        derSample: DerSample | null;
+        loadWatts: number | null;
+    }) {
+        if (!this.mqtt) {
             return;
         }
 
-        this.lastPublishedSiteSampleTime = sampleTime;
-        this.mqtt.client.publish(
-            this.mqtt.siteSampleTopic,
-            JSON.stringify(siteSample),
-        );
+        const solar =
+            derSample && derSample.invertersCount > 0
+                ? {
+                      date: derSample.date,
+                      realPower: derSample.realPower,
+                      reactivePower: derSample.reactivePower,
+                      voltage: derSample.voltage,
+                      frequency: derSample.frequency,
+                  }
+                : null;
+        const load =
+            site && solar && loadWatts !== null
+                ? {
+                      date: new Date(
+                          Math.min(site.date.getTime(), solar.date.getTime()),
+                      ),
+                      realPower: { type: 'noPhase', net: loadWatts },
+                  }
+                : null;
+
+        const payload = JSON.stringify({ site, solar, load });
+        if (payload !== this.lastPublishedMeters) {
+            this.mqtt.client.publish(this.mqtt.metersTopic, payload);
+            this.lastPublishedMeters = payload;
+        }
     }
 
     destroy() {

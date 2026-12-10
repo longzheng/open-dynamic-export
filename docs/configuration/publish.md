@@ -1,6 +1,6 @@
 # Publish
 
-Optionally publish active limits and site meter readings to an external system.
+Optionally publish active limits and meter readings to an external system.
 
 [[toc]]
 
@@ -12,7 +12,7 @@ You can access the API documentation/OpenAPI schema at `http://<host>:3000/docs`
 
 ## MQTT
 
-Write active limits, CSIP-AUS data and site meter readings to MQTT topics.
+Write active limits, CSIP-AUS data and meter readings to MQTT topics.
 Published MQTT messages are not retained. Control updates are published even if the payload has not changed.
 
 To configure a MQTT output, add the following property to `config.json`
@@ -26,7 +26,7 @@ To configure a MQTT output, add the following property to `config.json`
             "password": "password", // (string) optional: the MQTT broker password
             "topic": "limits", // (string) required: the MQTT topic to write active limits to
             "csipAus": "limits/csipAus", // (string) optional: defaults to <topic>/csipAus
-            "siteSample": "limits/siteSample" // (string) optional: defaults to <topic>/siteSample
+            "meters": "limits/meters" // (string) optional: defaults to <topic>/meters
         }
     }
     ...
@@ -135,4 +135,12 @@ It contains the CSIP-AUS connection status, current limit, default limits, DERSe
 }
 ```
 
-The site meter topic defaults to `<topic>/siteSample`. Each new reading is published with the same fields as `siteSample` in the coordinator status response. `date` is the reading time in ISO 8601 format. For an MQTT meter that omits the timestamp, ODE uses the time it received the reading. `realPower.net` is in watts, with positive values for grid import and negative values for grid export.
+The meters topic defaults to `<topic>/meters`. A new site or inverter reading publishes a snapshot with these fields.
+
+- `site` contains the site meter readings. Positive `realPower.net` is grid import, and negative is grid export.
+- `solar` contains the aggregate readings from reporting inverters. Positive `realPower.net` is generation.
+- `load` contains estimated site consumption in `realPower.net`, calculated as `site.realPower.net + solar.realPower.net`.
+
+Power readings in `realPower.net` are in watts. `site` and `solar` include active power, reactive power, voltage and frequency. A missing reading is `null`. `load` requires values from both inputs.
+
+Each reading has an ISO 8601 `date`. For an MQTT site meter that omits its timestamp, ODE uses the time it received the reading. `load.date` is the older of the two input timestamps so consumers can detect stale input.

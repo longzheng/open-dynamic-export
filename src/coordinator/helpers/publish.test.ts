@@ -4,6 +4,7 @@ import type { Config } from '../../helpers/configSchema.js';
 import { MqttSiteSamplePoller } from '../../meters/mqtt/index.js';
 import type { SiteSample } from '../../meters/siteSample.js';
 import type { CsipAusControlSchedules } from '../../setpoints/csipAus/index.js';
+import { generateDerSample } from './derSample.js';
 import type {
     ActiveInverterControlLimit,
     InverterControlLimit,
@@ -105,8 +106,11 @@ describe('Publish', () => {
     });
 
     it.each([
-        { configuredTopic: undefined, expectedTopic: 'limits/siteSample' },
-        { configuredTopic: 'metering/site', expectedTopic: 'metering/site' },
+        { configuredTopic: undefined, expectedTopic: 'limits/meters' },
+        {
+            configuredTopic: 'telemetry/meters',
+            expectedTopic: 'telemetry/meters',
+        },
     ])(
         'publishes new meter readings to $expectedTopic',
         ({ configuredTopic, expectedTopic }) => {
@@ -117,27 +121,75 @@ describe('Publish', () => {
                             host: 'mqtt://localhost',
                             topic: 'limits',
                             ...(configuredTopic
-                                ? { siteSample: configuredTopic }
+                                ? { meters: configuredTopic }
                                 : {}),
                         },
                     },
                 },
             });
-            const nextSiteSample = {
-                ...siteSample,
-                date: new Date('2026-01-01T00:00:01Z'),
+            const site = siteSample;
+            const nextSolarPower = { ...solarReading.realPower, net: 1800 };
+            const nextSolarSample = {
+                ...solarSample,
+                realPower: nextSolarPower,
             };
-
-            publisher.onSiteSample(siteSample);
-            publisher.onSiteSample({
-                ...siteSample,
-                date: new Date(siteSample.date),
+            publisher.onMeters({
+                site: null,
+                derSample: solarSample,
+                loadWatts: null,
             });
-            publisher.onSiteSample(nextSiteSample);
+            publisher.onMeters({ site, derSample: solarSample, loadWatts: 0 });
+            publisher.onMeters({
+                site: { ...site },
+                derSample: solarSample,
+                loadWatts: 0,
+            });
+            publisher.onMeters({
+                site,
+                derSample: nextSolarSample,
+                loadWatts: 300,
+            });
+            publisher.onMeters({
+                site,
+                derSample: { ...nextSolarSample, invertersCount: 0 },
+                loadWatts: 300,
+            });
 
             expect(publishMock.mock.calls).toEqual([
-                [expectedTopic, JSON.stringify(siteSample)],
-                [expectedTopic, JSON.stringify(nextSiteSample)],
+                [
+                    expectedTopic,
+                    JSON.stringify({
+                        site: null,
+                        solar: solarReading,
+                        load: null,
+                    }),
+                ],
+                [
+                    expectedTopic,
+                    JSON.stringify({
+                        site,
+                        solar: solarReading,
+                        load: {
+                            date: site.date,
+                            realPower: { type: 'noPhase', net: 0 },
+                        },
+                    }),
+                ],
+                [
+                    expectedTopic,
+                    JSON.stringify({
+                        site,
+                        solar: { ...solarReading, realPower: nextSolarPower },
+                        load: {
+                            date: site.date,
+                            realPower: { type: 'noPhase', net: 300 },
+                        },
+                    }),
+                ],
+                [
+                    expectedTopic,
+                    JSON.stringify({ site, solar: null, load: null }),
+                ],
             ]);
         },
     );
@@ -163,7 +215,11 @@ describe('Publish', () => {
             },
         });
         meter.on('data', ({ siteSample, observedAt }) => {
-            publisher.onSiteSample({ ...siteSample, date: observedAt });
+            publisher.onMeters({
+                site: { ...siteSample, date: observedAt },
+                derSample: null,
+                loadWatts: null,
+            });
         });
 
         try {
@@ -175,13 +231,14 @@ describe('Publish', () => {
             await vi.advanceTimersByTimeAsync(3000);
 
             expect(publishMock).toHaveBeenCalledExactlyOnceWith(
-                'limits/siteSample',
+                'limits/meters',
                 expect.any(String),
             );
             const [, payload] = publishMock.mock.calls[0] as [string, string];
             expect(JSON.parse(payload)).toEqual({
-                ...siteSample,
-                date: siteSample.date.toISOString(),
+                site: { ...siteSample, date: siteSample.date.toISOString() },
+                solar: null,
+                load: null,
             });
             expect(meter.getSiteSampleCache?.date.getTime()).toBeGreaterThan(
                 siteSample.date.getTime(),
@@ -270,3 +327,15 @@ const siteSample = {
     voltage: { type: 'perPhase', phaseA: 230, phaseB: null, phaseC: null },
     frequency: 50,
 } satisfies SiteSample;
+
+const solarReading = {
+    ...siteSample,
+    date: new Date('2026-01-01T00:00:01Z'),
+    realPower: { type: 'noPhase', net: 1500 },
+} satisfies SiteSample;
+
+const solarSample = {
+    ...generateDerSample({ invertersData: [] }),
+    ...solarReading,
+    invertersCount: 1,
+};
