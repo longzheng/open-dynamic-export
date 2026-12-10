@@ -108,7 +108,7 @@ describe('generateMeterReadingMrid', () => {
     });
 });
 
-describe('axios-retry', () => {
+describe('request retries', () => {
     let failThreeRequestCount = 0;
 
     beforeEach(() => {
@@ -128,7 +128,7 @@ describe('axios-retry', () => {
                 () => {
                     failThreeRequestCount++;
 
-                    return HttpResponse.error();
+                    return new HttpResponse(null, { status: 503 });
                 },
                 {
                     once: true,
@@ -165,7 +165,7 @@ describe('axios-retry', () => {
                 () => {
                     failThreeRequestCount++;
 
-                    return HttpResponse.error();
+                    return new HttpResponse(null, { status: 503 });
                 },
                 {
                     once: true,
@@ -176,7 +176,7 @@ describe('axios-retry', () => {
                 () => {
                     failThreeRequestCount++;
 
-                    return HttpResponse.error();
+                    return new HttpResponse(null, { status: 503 });
                 },
                 {
                     once: true,
@@ -187,7 +187,7 @@ describe('axios-retry', () => {
                 () => {
                     failThreeRequestCount++;
 
-                    return HttpResponse.error();
+                    return new HttpResponse(null, { status: 503 });
                 },
                 {
                     once: true,
@@ -224,6 +224,68 @@ describe('axios-retry', () => {
 
         expect(result).toEqual(null);
     });
+
+    it('honors Retry-After when retrying a PUT', async () => {
+        let attempts = 0;
+        server.use(
+            http.put('http://example.com/retry-put', () => {
+                attempts++;
+                return attempts === 1
+                    ? new HttpResponse(null, {
+                          status: 429,
+                          headers: { 'Retry-After': '1' },
+                      })
+                    : new HttpResponse(null, { status: 204 });
+            }),
+        );
+
+        const request = sep2Client.put('/retry-put', '<x/>');
+        await vi.advanceTimersByTimeAsync(950);
+        expect(attempts).toBe(1);
+
+        await vi.advanceTimersByTimeAsync(300);
+        expect(attempts).toBe(2);
+        await expect(request).resolves.toMatchObject({ statusCode: 204 });
+    });
+
+    it('retries a failed POST response only when opted in', async () => {
+        let attempts = 0;
+        server.use(
+            http.post('http://example.com/retry-post', () => {
+                attempts++;
+                return new HttpResponse(null, {
+                    status: attempts < 3 ? 503 : 201,
+                });
+            }),
+        );
+
+        await expect(sep2Client.post('/retry-post', '<x/>')).rejects.toThrow();
+        expect(attempts).toBe(1);
+
+        const request = sep2Client.post('/retry-post', '<x/>', {
+            retry: 'idempotent',
+        });
+        await vi.advanceTimersByTimeAsync(250);
+        expect(attempts).toBe(3);
+        await expect(request).resolves.toMatchObject({ statusCode: 201 });
+    });
+
+    it('does not schedule a POST retry after the control event ends', async () => {
+        let attempts = 0;
+        server.use(
+            http.post('http://example.com/short-event', () => {
+                attempts++;
+                return new HttpResponse(null, { status: 503 });
+            }),
+        );
+
+        await expect(
+            sep2Client.post('/short-event', '<x/>', {
+                retry: { until: new Date(Date.now() + 100) },
+            }),
+        ).rejects.toThrow();
+        expect(attempts).toBe(1);
+    });
 });
 
 describe('forbiddenError', () => {
@@ -243,7 +305,7 @@ describe('forbiddenError', () => {
         await expect(sep2Client.put('/forbidden', '<x/>')).rejects.toThrow();
 
         expect(forbiddenError).toHaveBeenCalledTimes(1);
-        expect(forbiddenError.mock.calls[0]![0].response.status).toBe(403);
+        expect(forbiddenError.mock.calls[0]![0].response.statusCode).toBe(403);
 
         sep2Client.off('forbiddenError', forbiddenError);
     });

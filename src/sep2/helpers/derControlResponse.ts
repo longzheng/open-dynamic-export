@@ -1,13 +1,12 @@
 import type { Logger } from 'pino';
 import deepEqual from 'fast-deep-equal';
-import { AxiosError, type AxiosRequestConfig } from 'axios';
-import type { SEP2Client } from '../client.js';
+import type { SEP2Client, SEP2PostOptions } from '../client.js';
 import { pinoLogger } from '../../helpers/logger.js';
 import { generateDerControlResponse } from '../models/derControlResponse.js';
 import { ResponseRequiredType } from '../models/responseRequired.js';
 import { CappedArrayStack } from '../../helpers/cappedArrayStack.js';
 import { ResponseStatus } from '../models/responseStatus.js';
-import { sanitizeAxiosError } from '../../helpers/sanitizeAxiosError.js';
+import { sanitizeRequestError } from '../../helpers/sanitizeRequestError.js';
 import { objectToXml } from './xml.js';
 
 type HistoryKey = {
@@ -58,7 +57,7 @@ export class DerControlResponseHelper {
         replyToHref: string | undefined;
         mRID: string;
         status: ResponseStatus;
-        requestConfig?: AxiosRequestConfig;
+        requestConfig?: SEP2PostOptions;
     }) {
         // if the DERControl does not require any response, we do not respond
         if (responseRequired === (0 as ResponseRequiredType)) {
@@ -111,10 +110,7 @@ export class DerControlResponseHelper {
         } catch (error) {
             this.logger.error(
                 {
-                    error:
-                        error instanceof AxiosError
-                            ? sanitizeAxiosError(error)
-                            : error,
+                    error: sanitizeRequestError(error),
                     mRID,
                     status,
                     response,

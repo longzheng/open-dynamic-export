@@ -1,11 +1,10 @@
-import type { AxiosRequestConfig } from 'axios';
-import type { SEP2Client } from '../client.js';
+import type { SEP2Client, SEP2RequestOptions } from '../client.js';
 import type { List } from '../models/list.js';
 
 export interface PaginationOptions<T extends List> {
     client: SEP2Client;
     url: string;
-    options?: Omit<AxiosRequestConfig<never>, 'params'>;
+    options?: Omit<SEP2RequestOptions, 'searchParams'>;
     parseXml: (xml: unknown) => T;
     getItems: (result: T) => unknown[];
     limit?: number;
@@ -77,7 +76,7 @@ async function* getListPageGenerator<T extends List>({
     for (;;) {
         const xml = await client.get(url, {
             ...options,
-            params: {
+            searchParams: {
                 s: startIndex.toString(),
                 l: limit.toString(),
             },
