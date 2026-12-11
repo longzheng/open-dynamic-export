@@ -167,6 +167,15 @@ export class InverterController {
 
     private updateControlLimitsLoop() {
         if (!this.limitsLoop.begin()) return;
+        // Keep controlLimitsCache null until the first default lookup resolves.
+        // Otherwise the actuator can use an unconstrained initial calculation.
+        if (this.setpoints.csipAus?.restoringDefault) {
+            this.limitsLoop.schedule(
+                () => this.updateControlLimitsLoop(),
+                1000,
+            );
+            return;
+        }
         const start = performance.now();
 
         const controlLimitsBySetpoint = objectFromEntriesWithType(

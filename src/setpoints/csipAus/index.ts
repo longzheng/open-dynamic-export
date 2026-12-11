@@ -228,6 +228,7 @@ export class CsipAusSetpoint implements SetpointType {
                 new FunctionSetAssignmentsListHelper({
                     client,
                     loadCache: loadFsaCache,
+                    nmi: this.csipAusConfig.nmi,
                 }),
             mirrorUsagePointListHelper: new MirrorUsagePointListHelper({
                 client,
@@ -344,6 +345,10 @@ export class CsipAusSetpoint implements SetpointType {
             });
         });
 
+        run.functionSetAssignmentsListHelper.on('events', (data) => {
+            if (!isStopped()) this.derControlsHelper.updateEvents(data);
+        });
+
         run.functionSetAssignmentsListHelper.on(
             'data',
             (functionSetAssignmentsList) => {
@@ -413,12 +418,11 @@ export class CsipAusSetpoint implements SetpointType {
 
     private restartDiscovery() {
         this.setConnection('discovering');
+        // A 403 during cold startup must not skip the outstanding default
+        // lookup. After startup preserve in-memory controls across retries.
+        const loadFsaCache = this.restoringDefault;
         this.stopDiscovery(this.discovery);
-
-        // the FSA disk cache holds the previous registration's data. The
-        // controls currently in effect are kept in memory by DerControlsHelper
-        // and the schedulers until the server sends fresh data.
-        this.discovery = this.createDiscovery({ loadFsaCache: false });
+        this.discovery = this.createDiscovery({ loadFsaCache });
         this.startDiscovery(this.discovery);
     }
 
@@ -505,6 +509,10 @@ export class CsipAusSetpoint implements SetpointType {
             opModConnect:
                 schedulers.opModConnect.getFallbackControlBaseValue().control,
         };
+    }
+
+    get restoringDefault() {
+        return this.discovery.functionSetAssignmentsListHelper.restoringDefault;
     }
 
     getStatus() {

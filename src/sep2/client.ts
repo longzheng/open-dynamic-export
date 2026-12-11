@@ -41,7 +41,7 @@ export type SEP2ClientEvents = {
 };
 
 export class SEP2Client extends EventEmitter<SEP2ClientEvents> {
-    private readonly host: string;
+    public readonly host: string;
     public readonly pen: string;
     public readonly lfdi: string;
     public readonly sfdi: string;

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import deepEqual from 'fast-deep-equal';
 import EventEmitter from 'node:events';
 import * as v from 'valibot';
 import type { Logger } from 'pino';
@@ -16,108 +18,106 @@ import { pinoLogger } from '../../helpers/logger.js';
 import { ResourceLink } from './resourceLink.js';
 import { PollableResource } from './pollableResource.js';
 import { getListAll } from './pagination.js';
+import { derProgramSchema } from '../models/derProgram.js';
+import { defaultDERControlSchema } from '../models/defaultDerControl.js';
 import type { DerProgramListData } from './derProgramList.js';
-import {
-    derProgramListDataSchema,
-    DerProgramListHelper,
-} from './derProgramList.js';
+import { DerProgramListHelper } from './derProgramList.js';
 
-const functionSetAssignmentsListDataSchema = v.array(
+export type FunctionSetAssignmentsListData = {
+    functionSetAssignments: FunctionSetAssignments;
+    derProgramList: DerProgramListData | null;
+}[];
+
+// Retain the old filename and shape for upgrades. Valibot drops derControls
+// from legacy files, even if the old events can no longer be parsed.
+const defaultSnapshotSchema = v.array(
     v.object({
         functionSetAssignments: functionSetAssignmentsSchema,
-        derProgramList: v.nullable(derProgramListDataSchema),
+        derProgramList: v.nullable(
+            v.array(
+                v.object({
+                    program: derProgramSchema,
+                    defaultDerControl: v.optional(defaultDERControlSchema),
+                }),
+            ),
+        ),
     }),
 );
 
-const fsaCacheDataSchema = v.object({
-    lfdi: v.string(),
-    data: functionSetAssignmentsListDataSchema,
-});
-
-export type FunctionSetAssignmentsListData = v.InferOutput<
-    typeof functionSetAssignmentsListDataSchema
->;
-
-const functionSetAssignmentsListCache = createFileCache({
+const defaultCache = createFileCache({
     filename: 'functionSetAssignmentsList',
-    schema: fsaCacheDataSchema,
+    schema: v.object({
+        lfdi: v.string(),
+        scope: v.optional(v.string()),
+        data: defaultSnapshotSchema,
+    }),
 });
+
+type Assignment = {
+    functionSetAssignments: FunctionSetAssignments;
+    helper: DerProgramListHelper;
+    derProgramList: DerProgramListData | null;
+};
 
 export class FunctionSetAssignmentsListHelper extends EventEmitter<{
     data: [FunctionSetAssignmentsListData];
+    // Fresh events may arrive while another program's default is unresolved.
+    events: [FunctionSetAssignmentsListData];
 }> {
-    private client: SEP2Client;
+    private readonly client: SEP2Client;
     private readonly link =
         new ResourceLink<FunctionSetAssignmentsListPollableResource>();
-    private dataByFunctionSetAssignmentsMrid = new Map<
-        string,
-        {
-            functionSetAssignments: FunctionSetAssignments;
-            derProgramListHelper: DerProgramListHelper;
-            derProgramList: DerProgramListData | null;
-        }
-    >();
-    private source: 'awaiting' | 'cached' | 'live' | 'stopped' = 'awaiting';
-    private logger: Logger;
+    private readonly assignments = new Map<string, Assignment>();
+    private readonly scope: string;
+    private lastSnapshot?: v.InferOutput<typeof defaultSnapshotSchema>;
+    private source: 'restoring' | 'unavailable' | 'cached' | 'live' | 'stopped';
+    private readonly logger: Logger = pinoLogger.child({
+        module: 'FunctionSetAssignmentsListHelper',
+    });
 
     constructor({
         client,
+        nmi,
         loadCache = true,
     }: {
         client: SEP2Client;
-        // false when re-running discovery after the server has forgotten our
-        // registration: the cache then holds the previous registration's data
+        nmi?: string;
         loadCache?: boolean;
     }) {
         super();
-
         this.client = client;
+        this.scope = createHash('sha256')
+            .update(JSON.stringify([client.host, nmi]))
+            .digest('hex');
+        this.source = loadCache ? 'restoring' : 'unavailable';
+        if (loadCache) void this.restore();
+    }
 
-        const logger = pinoLogger.child({
-            module: 'FunctionSetAssignmentsListHelper',
+    get restoringDefault() {
+        return this.source === 'restoring';
+    }
+
+    private async restore() {
+        const saved = await defaultCache.get().catch((error: unknown) => {
+            this.logger.warn(
+                { error },
+                'Failed to read cached default controls',
+            );
+            return null;
         });
 
-        this.logger = logger;
-
-        if (!loadCache) {
+        if (this.source !== 'restoring') return;
+        if (
+            !saved ||
+            saved.lfdi !== this.client.lfdi ||
+            (saved.scope !== undefined && saved.scope !== this.scope)
+        ) {
+            this.source = 'unavailable';
             return;
         }
 
-        void (async () => {
-            // The await gives the owner time to attach its listener. Never let
-            // a late disk read supersede a live result or a stopped run.
-            const cachedData = await functionSetAssignmentsListCache
-                .get()
-                .catch((error: unknown) => {
-                    logger.warn(
-                        { error },
-                        'Failed to read cached function set assignments',
-                    );
-                    return null;
-                });
-
-            if (cachedData && this.source === 'awaiting') {
-                logger.debug(
-                    { cachedData },
-                    'Loaded cached function set assignments list data',
-                );
-
-                if (cachedData.lfdi !== client.lfdi) {
-                    logger.warn(
-                        {
-                            cachedDataLfdi: cachedData.lfdi,
-                            clientLfdi: client.lfdi,
-                        },
-                        'Cached function set assignments list data LFDI does not match client LFDI',
-                    );
-
-                    return;
-                }
-
-                this.source = 'cached';
-                this.emit('data', cachedData.data);
-            }
-        })();
+        this.source = 'cached';
+        this.emit('data', saved.data);
     }
 
     updateHref({ href }: { href: string }) {
@@ -127,132 +127,121 @@ export class FunctionSetAssignmentsListHelper extends EventEmitter<{
                 url: href,
                 defaultPollRateSeconds:
                     defaultPollPushRates.functionSetAssignmentsListPoll,
-            }).on('data', (data) => {
-                // create/update functionSetAssignments from the list
-                for (const functionSetAssignments of data.functionSetAssignments) {
-                    const existingFunctionSetAssignments =
-                        this.dataByFunctionSetAssignmentsMrid.get(
-                            functionSetAssignments.mRID,
-                        );
-
-                    if (!functionSetAssignments.derProgramListLink) {
-                        return;
-                    }
-
-                    // update
-                    if (existingFunctionSetAssignments) {
-                        existingFunctionSetAssignments.functionSetAssignments =
-                            functionSetAssignments;
-
-                        existingFunctionSetAssignments.derProgramListHelper.updateHref(
-                            {
-                                href: functionSetAssignments.derProgramListLink
-                                    .href,
-                            },
-                        );
-
-                        continue;
-                    }
-
-                    // create
-                    this.dataByFunctionSetAssignmentsMrid.set(
-                        functionSetAssignments.mRID,
-                        {
-                            functionSetAssignments,
-                            derProgramListHelper: new DerProgramListHelper({
-                                client: this.client,
-                            })
-                                .updateHref({
-                                    href: functionSetAssignments
-                                        .derProgramListLink.href,
-                                })
-                                .on('data', (data) => {
-                                    const fsa =
-                                        this.dataByFunctionSetAssignmentsMrid.get(
-                                            functionSetAssignments.mRID,
-                                        );
-
-                                    if (!fsa) {
-                                        throw new Error(
-                                            'Function set assignments could not be found',
-                                        );
-                                    }
-
-                                    fsa.derProgramList = data;
-
-                                    // emit data if DerProgramList is polled
-                                    this.cacheAndEmitData();
-                                }),
-                            derProgramList: null,
-                        },
-                    );
-                }
-
-                // remove functionSetAssignments no longer in the list
-                const deletedDerProgramListMrids = [
-                    ...this.dataByFunctionSetAssignmentsMrid.keys(),
-                ].filter(
-                    (mrid) =>
-                        !data.functionSetAssignments.find(
-                            (functionSetAssignment) =>
-                                functionSetAssignment.mRID === mrid,
-                        ),
-                );
-
-                for (const mrid of deletedDerProgramListMrids) {
-                    const fsa = this.dataByFunctionSetAssignmentsMrid.get(mrid);
-
-                    if (!fsa) {
-                        throw new Error(
-                            'Function set assignments could not be found',
-                        );
-                    }
-
-                    fsa.derProgramListHelper.destroy();
-
-                    this.dataByFunctionSetAssignmentsMrid.delete(mrid);
-                }
-
-                // emit data if FunctionSetAssignmentsList is polled
-                this.cacheAndEmitData();
+            }).on('data', ({ functionSetAssignments }) => {
+                this.reconcile(functionSetAssignments);
             }),
         );
-
         return this;
     }
 
-    public destroy() {
-        this.source = 'stopped';
-        this.link.destroy();
+    private reconcile(list: FunctionSetAssignments[]) {
+        const removed = new Set(this.assignments.keys());
+        for (const fsa of list) {
+            const link = fsa.derProgramListLink;
+            if (!link) continue;
+            removed.delete(fsa.mRID);
 
-        for (const functionSetAssignments of this.dataByFunctionSetAssignmentsMrid.values()) {
-            functionSetAssignments.derProgramListHelper.destroy();
+            const existing = this.assignments.get(fsa.mRID);
+            if (existing) {
+                if (
+                    existing.functionSetAssignments.derProgramListLink?.href !==
+                    link.href
+                ) {
+                    existing.derProgramList = null;
+                }
+                existing.functionSetAssignments = fsa;
+                existing.helper.updateHref(link);
+                continue;
+            }
+
+            const assignment: Assignment = {
+                functionSetAssignments: fsa,
+                helper: new DerProgramListHelper({ client: this.client }),
+                derProgramList: null,
+            };
+            this.assignments.set(fsa.mRID, assignment);
+            assignment.helper
+                .on('data', (programs) => {
+                    assignment.derProgramList = programs;
+                    this.publish(assignment);
+                })
+                .updateHref(link);
         }
+
+        for (const mrid of removed) {
+            this.assignments.get(mrid)?.helper.destroy();
+            this.assignments.delete(mrid);
+        }
+        // An empty list or explicit removal is authoritative. New links
+        // with requests outstanding are not.
+        this.publish();
     }
 
-    private cacheAndEmitData() {
+    private publish(changed?: Assignment) {
         if (this.source === 'stopped') return;
-        this.source = 'live';
-        const data = [...this.dataByFunctionSetAssignmentsMrid.values()].map(
+        const data = Array.from(
+            this.assignments.values(),
             ({ functionSetAssignments, derProgramList }) => ({
                 functionSetAssignments,
                 derProgramList,
             }),
         );
+        // A linked default returning 204 is indeterminate. Removing its
+        // link in a successful program list is an explicit withdrawal.
+        const incomplete = data.some(
+            ({ derProgramList }) =>
+                derProgramList === null ||
+                derProgramList.some(
+                    ({ program, defaultDerControl }) =>
+                        program.defaultDerControlLink && !defaultDerControl,
+                ),
+        );
+        if (incomplete) {
+            if (changed) {
+                const { functionSetAssignments, derProgramList } = changed;
+                this.emit('events', [
+                    { functionSetAssignments, derProgramList },
+                ]);
+            }
+            return;
+        }
 
-        void functionSetAssignmentsListCache
-            .set({
-                lfdi: this.client.lfdi,
-                data,
-            })
-            .catch((error: unknown) => {
-                this.logger.warn(
-                    { error },
-                    'Failed to cache function set assignments',
-                );
-            });
-
+        const snapshot = v.safeParse(defaultSnapshotSchema, data);
+        if (!snapshot.success) {
+            this.logger.warn(
+                { issues: snapshot.issues },
+                'Invalid default control snapshot',
+            );
+            return;
+        }
+        this.source = 'live';
+        if (!deepEqual(this.lastSnapshot, snapshot.output)) {
+            this.lastSnapshot = snapshot.output;
+            void defaultCache
+                .set({
+                    lfdi: this.client.lfdi,
+                    scope: this.scope,
+                    data: snapshot.output,
+                })
+                .catch((error: unknown) => {
+                    // Retry on the next poll unless a newer snapshot is queued.
+                    if (this.lastSnapshot === snapshot.output)
+                        this.lastSnapshot = undefined;
+                    this.logger.warn(
+                        { error },
+                        'Failed to cache default controls',
+                    );
+                });
+        }
         this.emit('data', data);
+    }
+
+    public destroy() {
+        this.source = 'stopped';
+        this.link.destroy();
+        for (const assignment of this.assignments.values()) {
+            assignment.helper.destroy();
+        }
     }
 }
 
