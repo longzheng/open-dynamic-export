@@ -1,4 +1,7 @@
-import { InverterController } from '../../coordinator/helpers/inverterController.js';
+import {
+    InverterController,
+    type InverterConfiguration,
+} from '../../coordinator/helpers/inverterController.js';
 import { parseStringPromise } from 'xml2js';
 import { getMockFile } from '../../sep2/helpers/mocks.js';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -143,7 +146,9 @@ it('waits for a saved default before dispatch and never replays cached events', 
         },
     });
     const client = get.mock.contexts[0] as SEP2Client;
-    const onControl = vi.fn().mockResolvedValue(undefined);
+    const onControl = vi
+        .fn<(command: InverterConfiguration) => Promise<void>>()
+        .mockResolvedValue(undefined);
     const controller = new InverterController({
         config: {
             inverterControl: { sampleSeconds: 10, intervalSeconds: 1 },
@@ -234,3 +239,97 @@ it('waits for a saved default before dispatch and never replays cached events', 
         csipAus.destroy();
     }
 });
+
+it.each([
+    ['opModConnect', 'opModEnergize', 'disconnect'],
+    ['opModEnergize', 'opModConnect', 'deenergize'],
+] as const)(
+    'enforces %s across an overlapping %s event without meter data',
+    async (first, second, initial) => {
+        vi.useFakeTimers();
+        vi.spyOn(SEP2Client.prototype, 'get').mockImplementation(
+            () => new Promise(() => {}),
+        );
+        vi.spyOn(SEP2Client.prototype, 'post').mockResolvedValue({} as never);
+        const csipAus = new CsipAusSetpoint({
+            csipAusConfig: { host: 'https://example.com', dcapUri: '/dcap' },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        const event = (
+            key: typeof first,
+            offset: number,
+            duration: number,
+        ) => ({
+            fsa: generateMockFunctionSetAssignments({}),
+            program: generateMockDERProgram({}),
+            control: generateMockDERControl({
+                interval: { start: new Date(Date.now() + offset), duration },
+                derControlBase: { [key]: false },
+            }),
+        });
+        csipAus.updateSep2ControlsData({
+            activeOrScheduledControls: [
+                event(first, 0, 6),
+                event(second, 2000, 2),
+            ],
+            fallbackControl: { type: 'none' },
+        });
+        const onControl = vi
+            .fn<(command: InverterConfiguration) => Promise<void>>()
+            .mockResolvedValue(undefined);
+        const controller = new InverterController({
+            config: {
+                inverterControl: { sampleSeconds: 1, intervalSeconds: 1 },
+            } as never,
+            setpoints: {
+                csipAus,
+                fixed: null,
+                mqtt: null,
+                twoWayTariff: null,
+                negativeFeedIn: null,
+            },
+            publish: {
+                onActiveInverterControlLimit: vi.fn(),
+                onCsipAus: vi.fn(),
+            } as never,
+            onControl,
+        });
+        try {
+            await vi.advanceTimersByTimeAsync(7000);
+            // Both commands are reasserted each second. Once they expire,
+            // missing measurements must prevent a return to power regulation.
+            expect(onControl.mock.calls.map(([command]) => command)).toEqual(
+                [
+                    initial,
+                    initial,
+                    'disconnect',
+                    'disconnect',
+                    initial,
+                    initial,
+                ].map((type) => ({ type })),
+            );
+            csipAus.updateSep2ControlsData({
+                activeOrScheduledControls: [event(second, 0, 2)],
+                fallbackControl: {
+                    type: 'default',
+                    data: {
+                        defaultControl: {
+                            mRID: 'default',
+                            subscribable: false,
+                            derControlBase: { [first]: false },
+                        },
+                    },
+                },
+            });
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(onControl).toHaveBeenNthCalledWith(7, {
+                type: 'disconnect',
+            });
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(onControl).toHaveBeenNthCalledWith(8, { type: initial });
+        } finally {
+            controller.destroy();
+            csipAus.destroy();
+        }
+    },
+);

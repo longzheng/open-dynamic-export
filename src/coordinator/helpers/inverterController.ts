@@ -309,6 +309,12 @@ export class InverterController {
             );
 
         if (!recentDerSamples.length || !recentSiteSamples.length) {
+            // Only power regulation needs measurements. Keep enforcing stops
+            // during a meter outage, and wait for fresh data before resuming.
+            const stop = resolveStopCommand(
+                this.controlLimitsCache.activeInverterControlLimit,
+            );
+            if (stop) return { type: 'ready', inverterConfiguration: stop };
             return { type: 'waiting', reason: 'samples' };
         }
 
@@ -442,6 +448,18 @@ export class InverterController {
     }
 }
 
+// CSIP-AUS §5.2.4 allows disconnection to satisfy de-energization.
+// The reverse would issue a connect command on both SunSpec and SMA.
+function resolveStopCommand(limit: ActiveInverterControlLimit) {
+    if ((limit.opModConnect?.value ?? defaultValues.opModConnect) === false) {
+        return { type: 'disconnect' } as const;
+    }
+    if ((limit.opModEnergize?.value ?? defaultValues.opModEnergize) === false) {
+        return { type: 'deenergize' } as const;
+    }
+    return undefined;
+}
+
 export function calculateInverterConfiguration({
     activeInverterControlLimit,
     siteWatts,
@@ -466,15 +484,8 @@ export function calculateInverterConfiguration({
         'activeInverterControlLimit',
     );
 
-    const energize =
-        activeInverterControlLimit.opModEnergize?.value ??
-        defaultValues.opModEnergize;
-
-    const connect =
-        activeInverterControlLimit.opModConnect?.value ??
-        defaultValues.opModConnect;
-
-    const disconnect = energize === false || connect === false;
+    const stop = resolveStopCommand(activeInverterControlLimit);
+    const disconnect = stop !== undefined;
 
     const exportLimitWatts =
         activeInverterControlLimit.opModExpLimW?.value ??
@@ -527,13 +538,7 @@ export function calculateInverterConfiguration({
         'calculated values',
     );
 
-    if (energize === false) {
-        return { type: 'deenergize' };
-    }
-
-    if (connect === false) {
-        return { type: 'disconnect' };
-    }
+    if (stop) return stop;
 
     return {
         type: 'limit',
