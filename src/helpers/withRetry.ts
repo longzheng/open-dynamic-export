@@ -15,6 +15,8 @@ export async function withRetry<T>(
     },
 ): Promise<T> {
     for (let attempt = 1; attempt <= attempts; attempt++) {
+        if (abortController?.signal.aborted)
+            throw new Error('Operation was aborted');
         try {
             const result = await fn();
 

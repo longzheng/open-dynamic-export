@@ -1,3 +1,4 @@
+import { ScheduledTask } from '../../helpers/scheduledTask.js';
 import { Decimal } from 'decimal.js';
 import type { Logger } from 'pino';
 import { differenceInSeconds } from 'date-fns';
@@ -94,9 +95,8 @@ export class InverterController {
     // we take a time weighted average of the last few seconds to smooth out the control values
     private secondsToSample: number;
     private intervalSeconds: number;
-    private controlLimitsLoopTimer: NodeJS.Timeout | null = null;
-    private applyControlLoopTimer: NodeJS.Timeout | null = null;
-    private abortController: AbortController;
+    private readonly limitsLoop = new ScheduledTask();
+    private readonly controlLoop = new ScheduledTask();
     private batteryChargeBufferWatts: number | null = null;
 
     constructor({
@@ -119,7 +119,6 @@ export class InverterController {
             config.battery?.chargeBufferWatts ?? null;
         this.setpoints = setpoints;
         this.logger = pinoLogger.child({ module: 'InverterController' });
-        this.abortController = new AbortController();
         this.onControl = onControl;
 
         this.updateControlLimitsLoop();
@@ -167,6 +166,7 @@ export class InverterController {
     }
 
     private updateControlLimitsLoop() {
+        if (!this.limitsLoop.begin()) return;
         const start = performance.now();
 
         const controlLimitsBySetpoint = objectFromEntriesWithType(
@@ -214,21 +214,28 @@ export class InverterController {
         // update at most every 1 second
         const delay = Math.max(1000 - duration, 0);
 
-        this.controlLimitsLoopTimer = setTimeout(() => {
+        this.limitsLoop.schedule(() => {
             void this.updateControlLimitsLoop();
         }, delay);
     }
 
     private async applyControlLoop() {
+        const current = this.controlLoop.begin();
+        if (!current) return;
         const start = performance.now();
 
-        const inverterConfiguration = this.getInverterConfiguration();
+        const decision = this.getInverterConfiguration();
 
         try {
-            if (!inverterConfiguration) {
-                this.logger.warn('Inverter configuration is not calculated');
+            if (decision.type === 'waiting') {
+                this.logger.warn(
+                    { reason: decision.reason },
+                    'Inverter configuration is not calculated',
+                );
             } else {
+                const { inverterConfiguration } = decision;
                 await this.onControl(inverterConfiguration);
+                if (!current()) return;
 
                 this.logger.info(
                     {
@@ -244,7 +251,7 @@ export class InverterController {
         } catch (error) {
             this.logger.error(error, 'Failed to set inverter control values');
         } finally {
-            if (!this.abortController.signal.aborted) {
+            if (current()) {
                 const end = performance.now();
                 const duration = end - start;
 
@@ -260,17 +267,18 @@ export class InverterController {
                     0,
                 );
 
-                this.applyControlLoopTimer = setTimeout(() => {
+                this.controlLoop.schedule(() => {
                     void this.applyControlLoop();
                 }, delay);
             }
         }
     }
 
-    private getInverterConfiguration(): InverterConfiguration | null {
+    private getInverterConfiguration():
+        | { type: 'waiting'; reason: 'limits' | 'samples' }
+        | { type: 'ready'; inverterConfiguration: InverterConfiguration } {
         if (!this.controlLimitsCache) {
-            this.logger.warn('Control limits not available');
-            return null;
+            return { type: 'waiting', reason: 'limits' };
         }
 
         const now = new Date();
@@ -292,8 +300,7 @@ export class InverterController {
             );
 
         if (!recentDerSamples.length || !recentSiteSamples.length) {
-            this.logger.warn('No recent DER or site samples');
-            return null;
+            return { type: 'waiting', reason: 'samples' };
         }
 
         const averagedSolarWatts = timeWeightedAverage(
@@ -414,19 +421,15 @@ export class InverterController {
             }
         })();
 
-        return rampedInverterConfiguration;
+        return {
+            type: 'ready',
+            inverterConfiguration: rampedInverterConfiguration,
+        };
     }
 
     public destroy() {
-        this.abortController.abort();
-
-        if (this.controlLimitsLoopTimer) {
-            clearTimeout(this.controlLimitsLoopTimer);
-        }
-
-        if (this.applyControlLoopTimer) {
-            clearTimeout(this.applyControlLoopTimer);
-        }
+        this.limitsLoop.stop();
+        this.controlLoop.stop();
     }
 }
 

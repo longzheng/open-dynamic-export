@@ -17,6 +17,7 @@ import { derControlSchema } from '../models/derControl.js';
 import { pinoLogger } from '../../helpers/logger.js';
 import { sanitizeRequestError } from '../../helpers/sanitizeRequestError.js';
 import { getListAll } from './pagination.js';
+import { ResourceLink } from './resourceLink.js';
 import { PollableResource } from './pollableResource.js';
 
 export const derProgramListDataSchema = v.array(
@@ -32,12 +33,9 @@ export type DerProgramListData = v.InferOutput<typeof derProgramListDataSchema>;
 export class DerProgramListHelper extends EventEmitter<{
     data: [DerProgramListData];
 }> {
-    private href: string | null = null;
     private client: SEP2Client;
-    private derProgramListPollableResource: DerProgramListPollableResource | null =
-        null;
+    private readonly link = new ResourceLink<DerProgramListPollableResource>();
     private logger: Logger;
-    private abortController: AbortController;
 
     constructor({ client }: { client: SEP2Client }) {
         super();
@@ -46,94 +44,82 @@ export class DerProgramListHelper extends EventEmitter<{
         this.logger = pinoLogger.child({
             module: 'DerProgramListHelper',
         });
-        this.abortController = new AbortController();
     }
 
     updateHref({ href }: { href: string }) {
-        if (this.href !== href) {
-            this.href = href;
+        this.link.update(href, (signal) =>
+            new DerProgramListPollableResource({
+                client: this.client,
+                url: href,
+                defaultPollRateSeconds:
+                    defaultPollPushRates.functionSetAssignmentsListPoll,
+            }).on('data', (data) => {
+                void (async () => {
+                    // this function calls SEP2Client requests directly (without polling)
+                    // it has been observed some CSIP utility servers will randomly error consistently (and exceed the retry limit)
+                    // in this scenario the application will crash since we await DefaultDerControl and DerControlList data
+                    // however we can safely ignore these errors since the data will be requested again on the next poll of DerProgramList
+                    try {
+                        const result: DerProgramListData = [];
 
-            this.derProgramListPollableResource?.destroy();
+                        for (const program of data.derPrograms) {
+                            const defaultDerControlLink =
+                                program.defaultDerControlLink;
 
-            this.derProgramListPollableResource =
-                new DerProgramListPollableResource({
-                    client: this.client,
-                    url: href,
-                    defaultPollRateSeconds:
-                        defaultPollPushRates.functionSetAssignmentsListPoll,
-                }).on('data', (data) => {
-                    void (async () => {
-                        // this function calls SEP2Client requests directly (without polling)
-                        // it has been observed some CSIP utility servers will randomly error consistently (and exceed the retry limit)
-                        // in this scenario the application will crash since we await DefaultDerControl and DerControlList data
-                        // however we can safely ignore these errors since the data will be requested again on the next poll of DerProgramList
-                        try {
-                            const result: DerProgramListData = [];
+                            // according to the standard the DefaultDerControlLink may be optional but the XML should not be
+                            // however on the Energex test server it's observed the server might send back an 204 No Content response which the XML parser returns as null
+                            // therefore we want to validate there is actually XML content before parsing
+                            const defaultDerControlXml = defaultDerControlLink
+                                ? ((await this.client.get(
+                                      defaultDerControlLink.href,
+                                      {
+                                          signal,
+                                      },
+                                  )) as object | null)
+                                : undefined;
 
-                            for (const program of data.derPrograms) {
-                                const defaultDerControlLink =
-                                    program.defaultDerControlLink;
+                            const defaultDerControl = defaultDerControlXml
+                                ? parseDefaultDERControlXml(
+                                      defaultDerControlXml,
+                                  )
+                                : undefined;
 
-                                // according to the standard the DefaultDerControlLink may be optional but the XML should not be
-                                // however on the Energex test server it's observed the server might send back an 204 No Content response which the XML parser returns as null
-                                // therefore we want to validate there is actually XML content before parsing
-                                const defaultDerControlXml =
-                                    defaultDerControlLink
-                                        ? ((await this.client.get(
-                                              defaultDerControlLink.href,
-                                              {
-                                                  signal: this.abortController
-                                                      .signal,
-                                              },
-                                          )) as object | null)
-                                        : undefined;
+                            const derControlList = program.derControlListLink
+                                ? await getListAll({
+                                      client: this.client,
+                                      url: program.derControlListLink.href,
+                                      options: {
+                                          signal,
+                                      },
+                                      parseXml: parseDerControlListXml,
+                                      getItems: (result) => result.derControls,
+                                  })
+                                : undefined;
 
-                                const defaultDerControl = defaultDerControlXml
-                                    ? parseDefaultDERControlXml(
-                                          defaultDerControlXml,
-                                      )
-                                    : undefined;
-
-                                const derControlList =
-                                    program.derControlListLink
-                                        ? await getListAll({
-                                              client: this.client,
-                                              url: program.derControlListLink
-                                                  .href,
-                                              options: {
-                                                  signal: this.abortController
-                                                      .signal,
-                                              },
-                                              parseXml: parseDerControlListXml,
-                                              getItems: (result) =>
-                                                  result.derControls,
-                                          })
-                                        : undefined;
-
-                                result.push({
-                                    program,
-                                    defaultDerControl,
-                                    derControls: derControlList?.derControls,
-                                });
-                            }
-
-                            this.emit('data', result);
-                        } catch (error) {
-                            this.logger.error(
-                                sanitizeRequestError(error),
-                                'Error processing DerProgramList data',
-                            );
+                            result.push({
+                                program,
+                                defaultDerControl,
+                                derControls: derControlList?.derControls,
+                            });
                         }
-                    })();
-                });
-        }
+
+                        if (!signal.aborted) this.emit('data', result);
+                    } catch (error) {
+                        if (signal.aborted) return;
+                        this.logger.error(
+                            sanitizeRequestError(error),
+                            'Error processing DerProgramList data',
+                        );
+                    }
+                })();
+            }),
+        );
 
         return this;
     }
 
     public destroy() {
-        this.abortController.abort();
-        this.derProgramListPollableResource?.destroy();
+        this.link.destroy();
     }
 }
 

@@ -1,3 +1,5 @@
+import { parseStringPromise } from 'xml2js';
+import { getMockFile } from '../../sep2/helpers/mocks.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { generateMockDERControl } from '../../../tests/sep2/DERControl.js';
 import { generateMockDERProgram } from '../../../tests/sep2/DERProgram.js';
@@ -80,4 +82,38 @@ it('exposes default limits while an import event is active', () => {
     } finally {
         setpoint.destroy();
     }
+});
+
+it('coalesces forbidden responses and cancels the next rediscovery on shutdown', async () => {
+    vi.useFakeTimers();
+    const capability = (await parseStringPromise(
+        getMockFile('getDcap.xml'),
+    )) as unknown;
+    const get = vi
+        .spyOn(SEP2Client.prototype, 'get')
+        .mockResolvedValueOnce(capability)
+        .mockImplementation(() => new Promise(() => {}));
+    const setpoint = new CsipAusSetpoint({
+        csipAusConfig: { host: 'https://example.com', dcapUri: '/dcap' },
+    });
+    const client = get.mock.contexts[0] as SEP2Client;
+    const forbidden = () =>
+        client.emit('forbiddenError', { options: { method: 'GET' } } as never);
+    const discoveryCount = () =>
+        get.mock.calls.filter(([href]) => href === '/dcap').length;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(setpoint.getStatus().connected).toBe(true);
+    forbidden();
+    forbidden();
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(discoveryCount()).toBe(1);
+    expect(setpoint.getStatus().connected).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(discoveryCount()).toBe(2);
+    expect(setpoint.getStatus().connected).toBe(false);
+    forbidden();
+    setpoint.destroy();
+    setpoint.destroy();
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(discoveryCount()).toBe(2);
 });

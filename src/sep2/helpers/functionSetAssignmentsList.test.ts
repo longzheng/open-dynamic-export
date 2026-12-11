@@ -8,7 +8,7 @@ const { cacheGet } = vi.hoisted(() => ({ cacheGet: vi.fn() }));
 vi.mock('../../helpers/fileCache.js', () => ({
     createFileCache: () => ({
         get: cacheGet,
-        set: vi.fn(),
+        set: vi.fn().mockResolvedValue(undefined),
     }),
 }));
 
@@ -52,4 +52,35 @@ describe('FunctionSetAssignmentsListHelper', () => {
         expect(cacheGet).not.toHaveBeenCalled();
         expect(onData).not.toHaveBeenCalled();
     });
+});
+
+it('suppresses a cached event when the discovery run has already stopped', async () => {
+    vi.useFakeTimers();
+    try {
+        const onData = vi.fn();
+        const helper = new FunctionSetAssignmentsListHelper({
+            client: sep2Client,
+        }).on('data', onData);
+        helper.destroy();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(onData).not.toHaveBeenCalled();
+    } finally {
+        vi.useRealTimers();
+    }
+});
+
+it('treats a corrupt cache as a miss', async () => {
+    vi.useFakeTimers();
+    try {
+        cacheGet.mockRejectedValueOnce(new SyntaxError('invalid JSON'));
+        const onData = vi.fn();
+        const helper = new FunctionSetAssignmentsListHelper({
+            client: sep2Client,
+        }).on('data', onData);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onData).not.toHaveBeenCalled();
+        helper.destroy();
+    } finally {
+        vi.useRealTimers();
+    }
 });

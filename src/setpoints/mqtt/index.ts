@@ -1,6 +1,5 @@
-import mqtt from 'mqtt';
+import { MqttSubscription } from '../../connections/mqttSubscription.js';
 import * as v from 'valibot';
-import type { Logger } from 'pino';
 import type { InverterControlLimit } from '../../coordinator/helpers/inverterController.js';
 import type { SetpointType } from '../setpoint.js';
 import type { Config } from '../../helpers/configSchema.js';
@@ -10,45 +9,27 @@ import { pinoLogger } from '../../helpers/logger.js';
 type MqttSetpointConfig = NonNullable<Config['setpoints']['mqtt']>;
 
 export class MqttSetpoint implements SetpointType {
-    private client: mqtt.MqttClient;
-    private cachedMessage: v.InferOutput<typeof mqttSchema> | null = null;
-    private logger: Logger;
+    private readonly subscription: MqttSubscription<
+        v.InferOutput<typeof mqttSchema>
+    >;
 
     constructor({ config }: { config: MqttSetpointConfig }) {
-        this.logger = pinoLogger.child({ module: 'MqttSetpoint' });
-
-        this.client = mqtt.connect(config.host, {
-            username: config.username,
-            password: config.password,
-        });
-
-        this.client.on('connect', () => {
-            this.client.subscribe(config.topic);
-        });
-
-        this.client.on('message', (_topic, message) => {
-            const data = message.toString();
-
-            const result = v.safeParse(mqttSchema, JSON.parse(data));
-
-            if (!result.success) {
-                this.logger.error({ message: 'Invalid MQTT message', data });
-                return;
-            }
-
-            this.cachedMessage = result.output;
-        });
+        this.subscription = new MqttSubscription(
+            config,
+            mqttSchema,
+            pinoLogger.child({ module: 'MqttSetpoint' }),
+        );
     }
 
     getInverterControlLimit(): InverterControlLimit {
         const limit: InverterControlLimit = {
             source: 'mqtt',
-            opModConnect: this.cachedMessage?.opModConnect,
-            opModEnergize: this.cachedMessage?.opModEnergize,
-            opModExpLimW: this.cachedMessage?.opModExpLimW,
-            opModGenLimW: this.cachedMessage?.opModGenLimW,
-            opModImpLimW: this.cachedMessage?.opModImpLimW,
-            opModLoadLimW: this.cachedMessage?.opModLoadLimW,
+            opModConnect: this.subscription.latest?.opModConnect,
+            opModEnergize: this.subscription.latest?.opModEnergize,
+            opModExpLimW: this.subscription.latest?.opModExpLimW,
+            opModGenLimW: this.subscription.latest?.opModGenLimW,
+            opModImpLimW: this.subscription.latest?.opModImpLimW,
+            opModLoadLimW: this.subscription.latest?.opModLoadLimW,
         };
 
         writeControlLimit({ limit });
@@ -57,7 +38,7 @@ export class MqttSetpoint implements SetpointType {
     }
 
     destroy(): void {
-        this.client.end();
+        this.subscription.destroy();
     }
 }
 

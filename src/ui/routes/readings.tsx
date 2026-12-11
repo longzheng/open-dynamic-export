@@ -1,3 +1,5 @@
+import { chartMessage } from '../queryState';
+import { useChartRef } from '@/components/useChartRef';
 import { createFileRoute } from '@tanstack/react-router';
 import { Chart } from 'chart.js/auto';
 import type { TooltipItem } from 'chart.js';
@@ -119,16 +121,12 @@ const chartDataset = (
 
 function RealPower() {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
-    const chartRef = useRef<Chart | null>(null);
-    const { data } = $api.useQuery(
-        'get',
-        '/api/data/siteRealPower',
-        undefined,
-        {
-            refetchInterval: 10_000,
-        },
-    );
+    const chartRef = useChartRef<Chart>();
+    const query = $api.useQuery('get', '/api/data/siteRealPower', undefined, {
+        refetchInterval: 10_000,
+    });
 
+    const { data } = query;
     const chartData = useMemo(
         () => ({
             datasets: !data
@@ -172,7 +170,7 @@ function RealPower() {
         }
 
         chartRef.current.update();
-    }, [chartData]);
+    }, [chartRef, chartData]);
 
     return (
         <Card>
@@ -180,6 +178,9 @@ function RealPower() {
                 <h1>Site real power</h1>
             </CardHeader>
             <CardBody>
+                <p role="status" className="text-sm text-gray-300">
+                    {chartMessage(query)}
+                </p>
                 <div className="relative h-[500px]">
                     <canvas ref={canvasRef} />
                 </div>
@@ -190,11 +191,12 @@ function RealPower() {
 
 function DERPower() {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
-    const chartRef = useRef<Chart | null>(null);
-    const { data } = $api.useQuery('get', '/api/data/derRealPower', undefined, {
+    const chartRef = useChartRef<Chart>();
+    const query = $api.useQuery('get', '/api/data/derRealPower', undefined, {
         refetchInterval: 10_000,
     });
 
+    const { data } = query;
     const chartData = useMemo(
         () => ({
             datasets: !data
@@ -238,7 +240,7 @@ function DERPower() {
         }
 
         chartRef.current.update();
-    }, [chartData]);
+    }, [chartRef, chartData]);
 
     return (
         <Card>
@@ -246,6 +248,9 @@ function DERPower() {
                 <h1>DER real power</h1>
             </CardHeader>
             <CardBody>
+                <p role="status" className="text-sm text-gray-300">
+                    {chartMessage(query)}
+                </p>
                 <div className="relative h-[500px]">
                     <canvas ref={canvasRef} />
                 </div>
@@ -256,16 +261,12 @@ function DERPower() {
 
 function LoadPower() {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
-    const chartRef = useRef<Chart | null>(null);
-    const { data } = $api.useQuery(
-        'get',
-        '/api/data/loadRealPower',
-        undefined,
-        {
-            refetchInterval: 10_000,
-        },
-    );
+    const chartRef = useChartRef<Chart>();
+    const query = $api.useQuery('get', '/api/data/loadRealPower', undefined, {
+        refetchInterval: 10_000,
+    });
 
+    const { data } = query;
     const chartData = useMemo(
         () => ({
             datasets: !data
@@ -309,7 +310,7 @@ function LoadPower() {
         }
 
         chartRef.current.update();
-    }, [chartData]);
+    }, [chartRef, chartData]);
 
     return (
         <Card>
@@ -317,6 +318,9 @@ function LoadPower() {
                 <h1>Load real power</h1>
             </CardHeader>
             <CardBody>
+                <p role="status" className="text-sm text-gray-300">
+                    {chartMessage(query)}
+                </p>
                 <div className="relative h-[500px]">
                     <canvas ref={canvasRef} />
                 </div>

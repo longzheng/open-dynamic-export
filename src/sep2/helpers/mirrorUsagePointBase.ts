@@ -1,3 +1,4 @@
+import { ScheduledTask } from '../../helpers/scheduledTask.js';
 import type { Logger } from 'pino';
 import {
     getMillisecondsToNextUtcIntervalTick,
@@ -55,13 +56,14 @@ export abstract class MirrorUsagePointHelperBase<
               type: 'ready';
               mirrorUsagePoint: MirrorUsagePoint;
           }
+        | { type: 'stopped' }
         | { type: 'none' }
         | { type: 'initializing' } = { type: 'none' };
     private endDevice: EndDevice | null = null;
     protected samples: Sample[] = [];
     protected abstract description: string;
     protected abstract roleFlags: RoleFlagsType;
-    protected mirrorMeterReadingPostTimer: NodeJS.Timeout | null = null;
+    private readonly reporting = new ScheduledTask();
     protected abstract logger: Logger;
     private mirrorMeterReadingsBuffer: CappedArrayStack<MirrorMeterReading> =
         new CappedArrayStack({ limit: 1000 });
@@ -69,7 +71,7 @@ export abstract class MirrorUsagePointHelperBase<
 
     constructor({ client }: { client: SEP2Client }) {
         this.client = client;
-        this.abortController = new AbortController();
+        this.abortController = this.reporting.controller;
     }
 
     public async setEndDevice({ endDevice }: { endDevice: EndDevice }) {
@@ -141,10 +143,6 @@ export abstract class MirrorUsagePointHelperBase<
             return;
         }
 
-        // since MirrorUsagePoint can be initialized by both setEndDevice and updateMirrorUsagePointList asynchronously
-        // we need to lock the state to initializing to prevent multiple initializations
-        this.state = { type: 'initializing' };
-
         const deviceLFDI = this.endDevice.lFDI;
 
         if (!deviceLFDI) {
@@ -172,10 +170,13 @@ export abstract class MirrorUsagePointHelperBase<
         // we also want to set this up early so we know the correct postRate (set by the server)
         // ignore errors creating MirrorUsagePoint as it'll try again when we post MirrorMeterReadings
         try {
+            // List and device updates may race. Claim initialization before awaiting I/O.
+            this.state = { type: 'initializing' };
             const createdMirrorUsagePoint = await this.postMirrorUsagePoint({
                 mirrorUsagePoint,
             });
 
+            if (this.abortController.signal.aborted) return;
             this.state = {
                 type: 'ready',
                 mirrorUsagePoint: createdMirrorUsagePoint,
@@ -183,6 +184,7 @@ export abstract class MirrorUsagePointHelperBase<
 
             this.queueMirrorMeterReadingPost();
         } catch (error) {
+            if (this.abortController.signal.aborted) return;
             this.logger.debug(
                 sanitizeRequestError(error),
                 'Failed to create MirrorUsagePoint',
@@ -192,15 +194,12 @@ export abstract class MirrorUsagePointHelperBase<
     }
 
     public addSample(sample: Sample) {
-        this.samples.push(sample);
+        if (this.state.type !== 'stopped') this.samples.push(sample);
     }
 
     public destroy() {
-        this.abortController.abort();
-
-        if (this.mirrorMeterReadingPostTimer) {
-            clearTimeout(this.mirrorMeterReadingPostTimer);
-        }
+        this.state = { type: 'stopped' };
+        this.reporting.stop();
     }
 
     protected abstract getReadingFromSamples(samples: Sample[]): Reading;
@@ -244,6 +243,7 @@ export abstract class MirrorUsagePointHelperBase<
     }
 
     public async mirrorMeterReadingsPost() {
+        if (this.state.type === 'stopped') return;
         // send any buffered readings
         if (this.mirrorMeterReadingsBuffer.get().length > 0) {
             const bufferedReadings = this.mirrorMeterReadingsBuffer.get();
@@ -251,6 +251,7 @@ export abstract class MirrorUsagePointHelperBase<
             this.mirrorMeterReadingsBuffer.clear();
 
             const bufferedResult = await this.sendReadings(bufferedReadings);
+            if (this.abortController.signal.aborted) return;
 
             this.logger.debug(
                 {
@@ -328,11 +329,7 @@ export abstract class MirrorUsagePointHelperBase<
     }
 
     private queueMirrorMeterReadingPost() {
-        if (this.mirrorMeterReadingPostTimer) {
-            clearTimeout(this.mirrorMeterReadingPostTimer);
-        }
-
-        this.mirrorMeterReadingPostTimer = setTimeout(() => {
+        this.reporting.schedule(() => {
             void this.mirrorMeterReadingsPost();
         }, getMillisecondsToNextUtcIntervalTick(this.getPostRateSeconds()));
     }
@@ -390,6 +387,7 @@ export abstract class MirrorUsagePointHelperBase<
             },
         );
 
+        this.abortController.signal.throwIfAborted();
         const locationHeader = response.headers.location;
 
         if (!locationHeader) {
@@ -411,6 +409,7 @@ export abstract class MirrorUsagePointHelperBase<
         let failCount = 0;
 
         for (const reading of readings) {
+            if (this.abortController.signal.aborted) break;
             try {
                 await this.postMirrorMeterReading({
                     mirrorMeterReading: reading,

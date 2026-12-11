@@ -29,57 +29,62 @@ type CoordinatorResponse =
           running: false;
       };
 
+type CoordinatorState =
+    | { type: 'stopped' }
+    | { type: 'running'; coordinator: Coordinator };
+
 class CoordinatorService {
-    private coordinator: Coordinator | null = null;
+    private state: CoordinatorState = { type: 'stopped' };
 
     constructor() {
-        this.coordinator = createCoordinator();
+        this.start();
     }
 
     public status(): CoordinatorResponse {
-        if (!this.coordinator) {
+        if (this.state.type === 'stopped') {
             return {
                 running: false,
             };
         }
 
+        const { coordinator } = this.state;
         return {
             running: true,
-            derSample: this.coordinator.invertersPoller.getDerSampleCache,
-            siteSample: this.coordinator.siteSamplePoller.getSiteSampleCache,
+            derSample: coordinator.invertersPoller.getDerSampleCache,
+            siteSample: coordinator.siteSamplePoller.getSiteSampleCache,
             invertersDataCache:
-                this.coordinator.invertersPoller.getInvertersDataCache,
-            loadWatts: this.coordinator.inverterController.getLoadWatts,
-            controlLimits: this.coordinator.inverterController.getControlLimits,
+                coordinator.invertersPoller.getInvertersDataCache,
+            loadWatts: coordinator.inverterController.getLoadWatts,
+            controlLimits: coordinator.inverterController.getControlLimits,
             inverterConfiguration:
-                this.coordinator.inverterController
+                coordinator.inverterController
                     .getLastAppliedInverterConfiguration,
         };
     }
 
     public start() {
-        if (this.coordinator) {
+        if (this.state.type === 'running') {
             throw new Error('Coordinator is already running');
         }
 
-        this.coordinator = createCoordinator();
+        this.state = { type: 'running', coordinator: createCoordinator() };
     }
 
     public stop() {
-        if (!this.coordinator) {
+        if (this.state.type === 'stopped') {
             throw new Error("Coordinator isn't running");
         }
 
-        this.coordinator.destroy();
-        this.coordinator = null;
+        this.state.coordinator.destroy();
+        this.state = { type: 'stopped' };
     }
 
     public getSetpoints() {
-        if (!this.coordinator) {
+        if (this.state.type === 'stopped') {
             throw new Error('Coordinator is not running');
         }
 
-        return this.coordinator.setpoints;
+        return this.state.coordinator.setpoints;
     }
 }
 

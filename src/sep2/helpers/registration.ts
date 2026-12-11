@@ -4,15 +4,14 @@ import {
     parseRegistrationXml,
     type Registration,
 } from '../models/registration.js';
+import { ResourceLink } from './resourceLink.js';
 import { PollableResource } from './pollableResource.js';
 
 export class RegistrationHelper extends EventEmitter<{
     data: [Registration];
 }> {
-    private href: string | null = null;
     private client: SEP2Client;
-    private registrationPollableResource: RegistrationPollableResource | null =
-        null;
+    private readonly link = new ResourceLink<RegistrationPollableResource>();
 
     constructor({ client }: { client: SEP2Client }) {
         super();
@@ -21,27 +20,21 @@ export class RegistrationHelper extends EventEmitter<{
     }
 
     public updateHref({ href }: { href: string }) {
-        if (this.href !== href) {
-            this.href = href;
-
-            this.registrationPollableResource?.destroy();
-
-            this.registrationPollableResource =
-                new RegistrationPollableResource({
-                    client: this.client,
-                    url: href,
-                    defaultPollRateSeconds:
-                        defaultPollPushRates.endDeviceListPoll,
-                }).on('data', (data) => {
-                    this.emit('data', data);
-                });
-        }
+        this.link.update(href, () =>
+            new RegistrationPollableResource({
+                client: this.client,
+                url: href,
+                defaultPollRateSeconds: defaultPollPushRates.endDeviceListPoll,
+            }).on('data', (data) => {
+                this.emit('data', data);
+            }),
+        );
 
         return this;
     }
 
     public destroy() {
-        this.registrationPollableResource?.destroy();
+        this.link.destroy();
     }
 }
 

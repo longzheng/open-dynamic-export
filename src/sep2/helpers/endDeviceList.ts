@@ -5,16 +5,15 @@ import {
     parseEndDeviceListXml,
     type EndDeviceList,
 } from '../models/endDeviceList.js';
+import { ResourceLink } from './resourceLink.js';
 import { PollableResource } from './pollableResource.js';
 import { getListAll } from './pagination.js';
 
 export class EndDeviceListHelper extends EventEmitter<{
     data: [EndDeviceList];
 }> {
-    private href: string | null = null;
     private client: SEP2Client;
-    private endDeviceListPollableResource: EndDeviceListPollableResource | null =
-        null;
+    private readonly link = new ResourceLink<EndDeviceListPollableResource>();
 
     constructor({ client }: { client: SEP2Client }) {
         super();
@@ -23,31 +22,25 @@ export class EndDeviceListHelper extends EventEmitter<{
     }
 
     updateHref({ href }: { href: string }) {
-        if (this.href !== href) {
-            this.href = href;
-
-            this.endDeviceListPollableResource?.destroy();
-
-            this.endDeviceListPollableResource =
-                new EndDeviceListPollableResource({
-                    client: this.client,
-                    url: href,
-                    defaultPollRateSeconds:
-                        defaultPollPushRates.endDeviceListPoll,
-                }).on('data', (data) => {
-                    this.emit('data', data);
-                });
-        }
+        this.link.update(href, () =>
+            new EndDeviceListPollableResource({
+                client: this.client,
+                url: href,
+                defaultPollRateSeconds: defaultPollPushRates.endDeviceListPoll,
+            }).on('data', (data) => {
+                this.emit('data', data);
+            }),
+        );
 
         return this;
     }
 
     public async refresh() {
-        await this.endDeviceListPollableResource?.poll();
+        await this.link.resource?.poll();
     }
 
     public destroy() {
-        this.endDeviceListPollableResource?.destroy();
+        this.link.destroy();
     }
 }
 

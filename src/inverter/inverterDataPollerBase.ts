@@ -1,3 +1,4 @@
+import { ScheduledTask } from '../helpers/scheduledTask.js';
 import EventEmitter from 'node:events';
 import type { Logger } from 'pino';
 import { pinoLogger } from '../helpers/logger.js';
@@ -12,7 +13,7 @@ export abstract class InverterDataPollerBase extends EventEmitter<{
 }> {
     protected logger: Logger;
     private pollingIntervalMs;
-    private pollingTimer: NodeJS.Timeout | null = null;
+    private readonly polling = new ScheduledTask();
     private inverterDataCache: Result<InverterData> | null = null;
     protected applyControl: boolean;
     protected readonly inverterIndex: number;
@@ -42,16 +43,12 @@ export abstract class InverterDataPollerBase extends EventEmitter<{
         this.applyControl = applyControl;
         this.inverterIndex = inverterIndex;
         this.inverterPollerName = name;
-        this.abortController = new AbortController();
+        this.abortController = this.polling.controller;
     }
 
     public destroy() {
-        this.abortController.abort();
-
-        if (this.pollingTimer) {
-            clearTimeout(this.pollingTimer);
-        }
-
+        if (this.polling.phase === 'stopped') return;
+        this.polling.stop();
         this.onDestroy();
     }
 
@@ -68,6 +65,8 @@ export abstract class InverterDataPollerBase extends EventEmitter<{
     }
 
     protected async startPolling() {
+        const current = this.polling.begin();
+        if (!current) return;
         const start = performance.now();
 
         const inverterData = await tryCatchResult(() =>
@@ -79,7 +78,7 @@ export abstract class InverterDataPollerBase extends EventEmitter<{
             }),
         );
 
-        if (this.abortController.signal.aborted) {
+        if (!current()) {
             return;
         }
 
@@ -115,7 +114,7 @@ export abstract class InverterDataPollerBase extends EventEmitter<{
         // we don't want to run this loop any more frequently than the polling interval to prevent overloading the connection
         const delay = Math.max(this.pollingIntervalMs - duration, 0);
 
-        this.pollingTimer = setTimeout(() => {
+        this.polling.schedule(() => {
             void this.startPolling();
         }, delay);
 

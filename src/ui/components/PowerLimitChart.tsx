@@ -1,3 +1,4 @@
+import { useChartRef } from '@/components/useChartRef';
 import { Card, CardHeader, CardBody } from '@heroui/card';
 import type { ChartDataset, ChartOptions, TooltipItem } from 'chart.js';
 import Chart from 'chart.js/auto';
@@ -29,6 +30,7 @@ function getAnnotations(): AnnotationPluginOptions {
 
 export type PowerLimitChartProps = {
     title: string;
+    message?: string;
     limitData: {
         control: string;
         _value: number;
@@ -50,6 +52,7 @@ export type PowerLimitChartProps = {
 
 export function PowerLimitChart({
     title,
+    message,
     limitData,
     scheduleData,
     scheduleKey,
@@ -69,7 +72,7 @@ export function PowerLimitChart({
     type ChartDataType = { datetime: number; value: number | null }[];
 
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
-    const chartRef = useRef<Chart<'line', ChartDataType> | null>(null);
+    const chartRef = useChartRef<Chart<'line', ChartDataType>>();
 
     // Memoize time-related values
     const timeConfig = useMemo(() => {
@@ -385,7 +388,7 @@ export function PowerLimitChart({
         // Update options
         chartRef.current.options = chartOptions;
         chartRef.current.update();
-    }, [chartData, chartOptions]);
+    }, [chartRef, chartData, chartOptions]);
 
     return (
         <Card>
@@ -393,6 +396,9 @@ export function PowerLimitChart({
                 <h1 className="text-xl font-semibold text-gray-100">{title}</h1>
             </CardHeader>
             <CardBody className="p-6">
+                <p role="status" className="text-sm text-gray-300">
+                    {message}
+                </p>
                 <div className="relative h-[500px]">
                     <canvas ref={canvasRef} />
                 </div>

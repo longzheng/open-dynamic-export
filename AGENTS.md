@@ -62,6 +62,8 @@ The app is currently built as:
 
 ## Architecture Overview
 
+See [Runtime state machines](STATE_MACHINES.md) for transition owners, timer semantics, API boundaries and focused test commands.
+
 ### Application Entry
 
 - `src/app.ts` wires Express middleware, ReDoc at `/api/docs`, TSOA routes, and the React app through `vite-express`
