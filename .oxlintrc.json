@@ -24,12 +24,18 @@
         ],
         "typescript/no-import-type-side-effects": "error",
         "typescript/no-unnecessary-condition": "error",
+        "typescript/no-unnecessary-type-parameters": "off",
+        "typescript/no-unsafe-enum-assignment": "off",
         "typescript/switch-exhaustiveness-check": "error",
         "typescript/no-meaningless-void-operator": "off",
         "typescript/no-unnecessary-boolean-literal-compare": "off",
         "typescript/no-unnecessary-template-expression": "off",
         "typescript/require-array-sort-compare": "off",
         "no-control-regex": "off",
+        "no-underscore-dangle": [
+            "error",
+            { "allow": ["_measurement", "_time", "_value"] }
+        ],
         "no-shadow": "off",
         "no-unexpected-multiline": "off",
         "no-unassigned-import": "off",
@@ -44,6 +50,10 @@
         "no-useless-rename": "error",
         "object-shorthand": "error",
         "react/no-unsafe": "off",
+        "react/no-unstable-nested-components": [
+            "error",
+            { "allowAsProps": true }
+        ],
         "react/react-in-jsx-scope": "off",
         "react/rules-of-hooks": "error",
         "react/exhaustive-deps": "warn",

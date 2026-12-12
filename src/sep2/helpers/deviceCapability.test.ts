@@ -32,7 +32,7 @@ describe('DeviceCapabilityHelper', () => {
     const mockServer = setupServer(...mockRestHandlers);
 
     // Start server before all tests
-    beforeAll(() => mockServer.listen({ onUnhandledRequest: 'error' }));
+    beforeAll(() => mockServer.listen({ onUnhandledFrame: 'error' }));
 
     //  Close server after all tests
     afterAll(() => mockServer.close());

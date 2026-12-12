@@ -1,1 +1,15 @@
 minimumReleaseAge: 1440
+
+allowBuilds:
+    '@heroui/shared-utils': false
+    '@serialport/bindings-cpp': false
+    esbuild: false
+
+# The OpenAPI generator uses the JavaScript compiler API.
+overrides:
+    'openapi-typescript@7.13.0>typescript:peer': '-'
+
+packageExtensions:
+    openapi-typescript@7.13.0:
+        dependencies:
+            typescript: ^5.9.3

@@ -20,7 +20,7 @@ The app is currently built as:
 
 - Package manager: `pnpm`
 - Runtime module system: ESM (`"type": "module"`)
-- Node target in CI: Node 24
+- Node target in CI: Node 26
 - Validation/schema: `valibot` plus generated `config.schema.json`
 - Lint/format: `oxlint` and `oxfmt`
 - Tests: `vitest`

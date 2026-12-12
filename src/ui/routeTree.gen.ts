@@ -9,13 +9,13 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as ReadingsRouteImport } from './routes/readings'
-import { Route as LimitsRouteImport } from './routes/limits'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as LimitsRouteImport } from './routes/limits'
+import { Route as ReadingsRouteImport } from './routes/readings'
 
-const ReadingsRoute = ReadingsRouteImport.update({
-  id: '/readings',
-  path: '/readings',
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LimitsRoute = LimitsRouteImport.update({
@@ -23,9 +23,9 @@ const LimitsRoute = LimitsRouteImport.update({
   path: '/limits',
   getParentRoute: () => rootRouteImport,
 } as any)
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const ReadingsRoute = ReadingsRouteImport.update({
+  id: '/readings',
+  path: '/readings',
   getParentRoute: () => rootRouteImport,
 } as any)
 
@@ -61,11 +61,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/readings': {
-      id: '/readings'
-      path: '/readings'
-      fullPath: '/readings'
-      preLoaderRoute: typeof ReadingsRouteImport
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/limits': {
@@ -75,11 +75,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LimitsRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+    '/readings': {
+      id: '/readings'
+      path: '/readings'
+      fullPath: '/readings'
+      preLoaderRoute: typeof ReadingsRouteImport
       parentRoute: typeof rootRouteImport
     }
   }

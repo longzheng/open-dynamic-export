@@ -17,7 +17,7 @@ describe('getStatusMetrics', () => {
             ActVArhQ3: 0n,
             ActVArhQ4: 0n,
             ActWh: 18798020n,
-            ECPConn: 0 as ECPConn,
+            ECPConn: 0,
             ID: 122,
             L: 44,
             PVConn: 6 as PVConn,
