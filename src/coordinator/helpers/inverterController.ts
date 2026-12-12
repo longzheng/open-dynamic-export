@@ -63,7 +63,7 @@ export type InverterConfiguration =
           targetSolarPowerRatio: number;
       };
 
-const defaultValues = {
+export const defaultInverterControlValues = {
     opModGenLimW: Number.MAX_SAFE_INTEGER,
     opModLoadLimW: Number.MAX_SAFE_INTEGER,
     opModExpLimW: Number.MAX_SAFE_INTEGER,
@@ -451,10 +451,16 @@ export class InverterController {
 // CSIP-AUS §5.2.4 allows disconnection to satisfy de-energization.
 // The reverse would issue a connect command on both SunSpec and SMA.
 function resolveStopCommand(limit: ActiveInverterControlLimit) {
-    if ((limit.opModConnect?.value ?? defaultValues.opModConnect) === false) {
+    if (
+        (limit.opModConnect?.value ??
+            defaultInverterControlValues.opModConnect) === false
+    ) {
         return { type: 'disconnect' } as const;
     }
-    if ((limit.opModEnergize?.value ?? defaultValues.opModEnergize) === false) {
+    if (
+        (limit.opModEnergize?.value ??
+            defaultInverterControlValues.opModEnergize) === false
+    ) {
         return { type: 'deenergize' } as const;
     }
     return undefined;
@@ -489,11 +495,11 @@ export function calculateInverterConfiguration({
 
     const exportLimitWatts =
         activeInverterControlLimit.opModExpLimW?.value ??
-        defaultValues.opModExpLimW;
+        defaultInverterControlValues.opModExpLimW;
 
     const generationLimitWatts =
         activeInverterControlLimit.opModGenLimW?.value ??
-        defaultValues.opModGenLimW;
+        defaultInverterControlValues.opModGenLimW;
 
     const exportLimitTargetSolarWatts = calculateTargetSolarWatts({
         exportLimitWatts,

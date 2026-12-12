@@ -8,7 +8,7 @@ import {
 @Route('api/csipAus')
 export class CsipAusController extends Controller {
     /**
-     * Get CSIP-AUS connection status and device certificate IDs
+     * Get CSIP-AUS polling and DER program diagnostics, plus current and fallback site limits.
      **/
     @Get('status')
     @OperationId('csipAusStatus')

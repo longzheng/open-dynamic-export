@@ -86,6 +86,17 @@ class CoordinatorService {
 
         return this.state.coordinator.setpoints;
     }
+
+    public getCsipAusControlState() {
+        if (this.state.type === 'stopped') return undefined;
+
+        const { setpoints, inverterController } = this.state.coordinator;
+        return {
+            setpoint: setpoints.csipAus,
+            activeLimits:
+                inverterController.getControlLimits?.activeInverterControlLimit,
+        };
+    }
 }
 
 export const coordinatorService = new CoordinatorService();

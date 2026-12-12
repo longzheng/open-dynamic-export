@@ -29,6 +29,7 @@ export type DerProgramListData = v.InferOutput<typeof derProgramListDataSchema>;
 
 export class DerProgramListHelper extends EventEmitter<{
     data: [DerProgramListData];
+    pollError: [];
 }> {
     private client: SEP2Client;
     private readonly link = new ResourceLink<DerProgramListPollableResource>();
@@ -45,7 +46,9 @@ export class DerProgramListHelper extends EventEmitter<{
                 client: this.client,
                 url: href,
                 defaultPollRateSeconds: defaultPollPushRates.derProgramListPoll,
-            }).on('data', ({ programs }) => this.emit('data', programs)),
+            })
+                .on('data', ({ programs }) => this.emit('data', programs))
+                .on('pollError', () => this.emit('pollError')),
         );
 
         return this;

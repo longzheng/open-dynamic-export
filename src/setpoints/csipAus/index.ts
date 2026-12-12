@@ -27,11 +27,15 @@ import {
     DerControlsHelper,
     type DerControlsHelperChangedData,
 } from '../../sep2/helpers/derControls.js';
+import { sortByProgramPrimacy } from '../../sep2/helpers/derControl.js';
 import { DerHelper } from '../../sep2/helpers/der.js';
 import { DerListHelper } from '../../sep2/helpers/derList.js';
 import { DeviceCapabilityHelper } from '../../sep2/helpers/deviceCapability.js';
 import { EndDeviceListHelper } from '../../sep2/helpers/endDeviceList.js';
-import { FunctionSetAssignmentsListHelper } from '../../sep2/helpers/functionSetAssignmentsList.js';
+import {
+    FunctionSetAssignmentsListHelper,
+    type FunctionSetAssignmentsListData,
+} from '../../sep2/helpers/functionSetAssignmentsList.js';
 import { MirrorUsagePointListHelper } from '../../sep2/helpers/mirrorUsagePointList.js';
 import { RampRateHelper } from '../../sep2/helpers/rampRate.js';
 import { RegistrationHelper } from '../../sep2/helpers/registration.js';
@@ -111,6 +115,12 @@ export class CsipAusSetpoint implements SetpointType {
         | 'disconnected'
         | 'stopped' = 'discovering';
     private readonly rediscovery = new ScheduledTask();
+    private lastDeviceCapabilityPollAt: Date | null = null;
+    private lastDeviceCapabilityPollErrorAt: Date | null = null;
+    private lastDerProgramPollAt: Date | null = null;
+    private lastDerProgramPollErrorAt: Date | null = null;
+    private controlsDataSource: 'cache' | 'server' | null = null;
+    private fsaData: FunctionSetAssignmentsListData = [];
     private rediscoverBackoff = new RediscoverBackoff({
         minDelayMs: rediscoverMinDelayMs,
         maxDelayMs: rediscoverMaxDelayMs,
@@ -361,11 +371,23 @@ export class CsipAusSetpoint implements SetpointType {
                     'Received SEP2 function set assignments list',
                 );
 
+                this.fsaData = functionSetAssignmentsList;
+                this.controlsDataSource =
+                    run.functionSetAssignmentsListHelper.defaultDataSource;
                 this.derControlsHelper.updateFsaData(
                     functionSetAssignmentsList,
                 );
             },
         );
+
+        run.functionSetAssignmentsListHelper.on('derProgramPoll', (result) => {
+            if (isStopped()) return;
+            if (result === 'success') {
+                this.lastDerProgramPollAt = new Date();
+            } else {
+                this.lastDerProgramPollErrorAt = new Date();
+            }
+        });
 
         this.logger.info('Discovering SEP2');
 
@@ -375,6 +397,7 @@ export class CsipAusSetpoint implements SetpointType {
                     return;
                 }
 
+                this.lastDeviceCapabilityPollAt = new Date();
                 this.setConnection('connected');
 
                 this.logger.debug(
@@ -399,6 +422,7 @@ export class CsipAusSetpoint implements SetpointType {
                     return;
                 }
 
+                this.lastDeviceCapabilityPollErrorAt = new Date();
                 this.setConnection('disconnected');
             });
     }
@@ -520,6 +544,45 @@ export class CsipAusSetpoint implements SetpointType {
             connected: this.connection === 'connected',
             lfdi: this.sep2Client.lfdi,
             sfdi: this.sep2Client.sfdi,
+        };
+    }
+
+    getDiagnostics() {
+        const selectedDefaultControl =
+            this.derControlsHelper.selectedDefaultControl;
+        const programs = this.fsaData
+            .flatMap(({ functionSetAssignments, derProgramList }) =>
+                (derProgramList ?? []).map(
+                    ({ program, defaultDerControl, derControls }) => ({
+                        program,
+                        fsaMRID: functionSetAssignments.mRID,
+                        defaultDerControl,
+                        selectedDefault:
+                            selectedDefaultControl?.program === program &&
+                            selectedDefaultControl.fsa ===
+                                functionSetAssignments,
+                        eventCount: derControls?.length ?? 0,
+                    }),
+                ),
+            )
+            .sort(sortByProgramPrimacy);
+
+        return {
+            rediscoveryPending: this.rediscovery.phase === 'waiting',
+            lastDeviceCapabilityPollAt: this.lastDeviceCapabilityPollAt,
+            lastDeviceCapabilityPollErrorAt:
+                this.lastDeviceCapabilityPollErrorAt,
+            lastDerProgramPollAt: this.lastDerProgramPollAt,
+            lastDerProgramPollErrorAt: this.lastDerProgramPollErrorAt,
+            controlsDataSource: this.controlsDataSource,
+            programs: programs.map(({ program, ...details }) => ({
+                mRID: program.mRID,
+                description: program.description,
+                primacy: program.primacy,
+                ...details,
+            })),
+            restoringDefault: this.restoringDefault,
+            fixedDefault: this.csipAusConfig.fixedDefault ?? null,
         };
     }
 
