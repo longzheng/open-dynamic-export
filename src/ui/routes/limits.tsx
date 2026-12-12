@@ -1,3 +1,4 @@
+import { chartMessage, deviceStatus, isUnconfigured } from '../queryState';
 import { Card, CardBody, CardHeader } from '@heroui/card';
 import { createFileRoute } from '@tanstack/react-router';
 import { clsx } from 'clsx';
@@ -10,57 +11,51 @@ export const Route = createFileRoute('/limits')({
 });
 
 function Limits() {
+    const query = $api.useQuery('get', '/api/csipAus/status', undefined, {
+        refetchInterval: 10_000,
+    });
+
+    const status = query.data;
+    const label = deviceStatus(query);
+    const schedules = !isUnconfigured(status);
+
     return (
         <div className="grid gap-4">
-            <CsipAusStatus />
-            <ConnectionLimit />
-            <EnergizeLimit />
-            <ExportLimit />
-            <GenerationLimit />
-            <ImportLimit />
-            <LoadLimit />
-        </div>
-    );
-}
-
-function CsipAusStatus() {
-    const { data: status } = $api.useQuery(
-        'get',
-        '/api/csipAus/status',
-        undefined,
-        {
-            refetchInterval: 10_000,
-        },
-    );
-
-    const connected = status?.connected ?? false;
-
-    return (
-        <Card>
-            <CardHeader className="border-b border-gray-700/40">
-                <div className="flex flex-1 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <h1 className="text-xl font-semibold text-gray-100">
-                            Device status
-                        </h1>
+            <Card>
+                <CardHeader className="border-b border-gray-700/40">
+                    <div className="flex flex-1 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                            <h1 className="text-xl font-semibold text-gray-100">
+                                Device status
+                            </h1>
+                        </div>
+                        <span
+                            role="status"
+                            className={clsx(
+                                'inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-wide',
+                                label === 'Connected'
+                                    ? 'bg-green-500/15 text-green-300'
+                                    : label === 'Disconnected'
+                                      ? 'bg-red-500/15 text-red-300'
+                                      : 'bg-gray-500/15 text-gray-300',
+                            )}
+                        >
+                            {label}
+                        </span>
                     </div>
-                    <span
-                        className={clsx(
-                            'inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-wide',
-                            connected
-                                ? 'bg-green-500/15 text-green-300'
-                                : 'bg-red-500/15 text-red-300',
-                        )}
-                    >
-                        {connected ? 'Connected' : 'Disconnected'}
-                    </span>
-                </div>
-            </CardHeader>
-            <CardBody className="grid gap-4 sm:grid-cols-3">
-                <StatusField label="LFDI" value={status?.lfdi} mono />
-                <StatusField label="SFDI" value={status?.sfdi} mono />
-            </CardBody>
-        </Card>
+                </CardHeader>
+                <CardBody className="grid gap-4 sm:grid-cols-3">
+                    <StatusField label="LFDI" value={status?.lfdi} mono />
+                    <StatusField label="SFDI" value={status?.sfdi} mono />
+                </CardBody>
+            </Card>
+            <ConnectionLimit schedules={schedules} />
+            <EnergizeLimit schedules={schedules} />
+            <ExportLimit schedules={schedules} />
+            <GenerationLimit schedules={schedules} />
+            <ImportLimit schedules={schedules} />
+            <LoadLimit schedules={schedules} />
+        </div>
     );
 }
 
@@ -90,92 +85,74 @@ function StatusField({
     );
 }
 
-function ConnectionLimit() {
-    const { data: limitData } = $api.useQuery(
-        'get',
-        '/api/data/connection',
-        undefined,
-        {
-            refetchInterval: 10_000,
-        },
-    );
-    const { data: scheduleLimit } = $api.useQuery(
+function ConnectionLimit({ schedules }: { schedules: boolean }) {
+    const history = $api.useQuery('get', '/api/data/connection', undefined, {
+        refetchInterval: 10_000,
+    });
+    const schedule = $api.useQuery(
         'get',
         '/api/csipAus/connectionSchedule',
         undefined,
-        {
-            refetchInterval: 10_000,
-        },
+        { enabled: schedules, refetchInterval: 10_000 },
     );
 
     return (
         <BooleanLimitChart
             title="Connection limit"
-            limitData={limitData ?? []}
-            scheduleData={scheduleLimit ?? []}
+            message={chartMessage(history, schedules ? schedule : undefined)}
+            limitData={history.data ?? []}
+            scheduleData={schedules ? (schedule.data ?? []) : []}
             scheduleKey="opModConnect"
         />
     );
 }
 
-function EnergizeLimit() {
-    const { data: limitData } = $api.useQuery(
-        'get',
-        '/api/data/energize',
-        undefined,
-        {
-            refetchInterval: 10_000,
-        },
-    );
-    const { data: scheduleLimit } = $api.useQuery(
+function EnergizeLimit({ schedules }: { schedules: boolean }) {
+    const history = $api.useQuery('get', '/api/data/energize', undefined, {
+        refetchInterval: 10_000,
+    });
+    const schedule = $api.useQuery(
         'get',
         '/api/csipAus/energizeSchedule',
         undefined,
-        {
-            refetchInterval: 10_000,
-        },
+        { enabled: schedules, refetchInterval: 10_000 },
     );
 
     return (
         <BooleanLimitChart
             title="Energize limit"
-            limitData={limitData ?? []}
-            scheduleData={scheduleLimit ?? []}
+            message={chartMessage(history, schedules ? schedule : undefined)}
+            limitData={history.data ?? []}
+            scheduleData={schedules ? (schedule.data ?? []) : []}
             scheduleKey="opModEnergize"
         />
     );
 }
 
-function ExportLimit() {
-    const { data: exportLimitData } = $api.useQuery(
-        'get',
-        '/api/data/exportLimit',
-        undefined,
-        {
-            refetchInterval: 10_000,
-        },
-    );
-    const { data: exportLimitScheduleData } = $api.useQuery(
+function ExportLimit({ schedules }: { schedules: boolean }) {
+    const history = $api.useQuery('get', '/api/data/exportLimit', undefined, {
+        refetchInterval: 10_000,
+    });
+    const schedule = $api.useQuery(
         'get',
         '/api/csipAus/exportLimitSchedule',
         undefined,
-        {
-            refetchInterval: 10_000,
-        },
+        { enabled: schedules, refetchInterval: 10_000 },
     );
 
     return (
         <PowerLimitChart
             title="Export limit"
-            limitData={exportLimitData ?? []}
-            scheduleData={exportLimitScheduleData ?? []}
+            message={chartMessage(history, schedules ? schedule : undefined)}
+            limitData={history.data ?? []}
+            scheduleData={schedules ? (schedule.data ?? []) : []}
             scheduleKey="opModExpLimW"
         />
     );
 }
 
-function GenerationLimit() {
-    const { data: generationLimitData } = $api.useQuery(
+function GenerationLimit({ schedules }: { schedules: boolean }) {
+    const history = $api.useQuery(
         'get',
         '/api/data/generationLimit',
         undefined,
@@ -183,76 +160,63 @@ function GenerationLimit() {
             refetchInterval: 10_000,
         },
     );
-    const { data: generationLimitScheduleData } = $api.useQuery(
+    const schedule = $api.useQuery(
         'get',
         '/api/csipAus/generationLimitSchedule',
         undefined,
-        {
-            refetchInterval: 10_000,
-        },
+        { enabled: schedules, refetchInterval: 10_000 },
     );
 
     return (
         <PowerLimitChart
             title="Generation limit"
-            limitData={generationLimitData ?? []}
-            scheduleData={generationLimitScheduleData ?? []}
+            message={chartMessage(history, schedules ? schedule : undefined)}
+            limitData={history.data ?? []}
+            scheduleData={schedules ? (schedule.data ?? []) : []}
             scheduleKey="opModGenLimW"
         />
     );
 }
 
-function ImportLimit() {
-    const { data: importLimitData } = $api.useQuery(
-        'get',
-        '/api/data/importLimit',
-        undefined,
-        {
-            refetchInterval: 10_000,
-        },
-    );
-    const { data: importLimitScheduleData } = $api.useQuery(
+function ImportLimit({ schedules }: { schedules: boolean }) {
+    const history = $api.useQuery('get', '/api/data/importLimit', undefined, {
+        refetchInterval: 10_000,
+    });
+    const schedule = $api.useQuery(
         'get',
         '/api/csipAus/importLimitSchedule',
         undefined,
-        {
-            refetchInterval: 10_000,
-        },
+        { enabled: schedules, refetchInterval: 10_000 },
     );
 
     return (
         <PowerLimitChart
             title="Import limit"
-            limitData={importLimitData ?? []}
-            scheduleData={importLimitScheduleData ?? []}
+            message={chartMessage(history, schedules ? schedule : undefined)}
+            limitData={history.data ?? []}
+            scheduleData={schedules ? (schedule.data ?? []) : []}
             scheduleKey="opModImpLimW"
         />
     );
 }
 
-function LoadLimit() {
-    const { data: loadLimitData } = $api.useQuery(
-        'get',
-        '/api/data/loadLimit',
-        undefined,
-        {
-            refetchInterval: 10_000,
-        },
-    );
-    const { data: loadLimitScheduleData } = $api.useQuery(
+function LoadLimit({ schedules }: { schedules: boolean }) {
+    const history = $api.useQuery('get', '/api/data/loadLimit', undefined, {
+        refetchInterval: 10_000,
+    });
+    const schedule = $api.useQuery(
         'get',
         '/api/csipAus/loadLimitSchedule',
         undefined,
-        {
-            refetchInterval: 10_000,
-        },
+        { enabled: schedules, refetchInterval: 10_000 },
     );
 
     return (
         <PowerLimitChart
             title="Load limit"
-            limitData={loadLimitData ?? []}
-            scheduleData={loadLimitScheduleData ?? []}
+            message={chartMessage(history, schedules ? schedule : undefined)}
+            limitData={history.data ?? []}
+            scheduleData={schedules ? (schedule.data ?? []) : []}
             scheduleKey="opModLoadLimW"
         />
     );

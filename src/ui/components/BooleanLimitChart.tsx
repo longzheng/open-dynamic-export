@@ -1,3 +1,4 @@
+import { useChartRef } from '@/components/useChartRef';
 import { Card, CardHeader, CardBody } from '@heroui/card';
 import type { ChartDataset, ChartOptions, TooltipItem } from 'chart.js';
 import Chart from 'chart.js/auto';
@@ -29,6 +30,7 @@ function getAnnotations(): AnnotationPluginOptions {
 
 export type BooleanLimitChartProps = {
     title: string;
+    message?: string;
     limitData: {
         _value: boolean;
         _time: string;
@@ -45,6 +47,7 @@ export type BooleanLimitChartProps = {
 
 export function BooleanLimitChart({
     title,
+    message,
     limitData,
     scheduleData,
     scheduleKey,
@@ -52,7 +55,7 @@ export function BooleanLimitChart({
     type ChartDataType = { datetime: number[]; value: boolean | null }[];
 
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
-    const chartRef = useRef<Chart<'bar', ChartDataType> | null>(null);
+    const chartRef = useChartRef<Chart<'bar', ChartDataType>>();
 
     // Add state for current time
     const [now, setNow] = useState(() => new Date());
@@ -367,7 +370,7 @@ export function BooleanLimitChart({
         // Update options
         chartRef.current.options = chartOptions;
         chartRef.current.update();
-    }, [chartData, chartOptions]);
+    }, [chartRef, chartData, chartOptions]);
 
     return (
         <Card>
@@ -375,6 +378,9 @@ export function BooleanLimitChart({
                 <h1 className="text-xl font-semibold text-gray-100">{title}</h1>
             </CardHeader>
             <CardBody className="p-6">
+                <p role="status" className="text-sm text-gray-300">
+                    {message}
+                </p>
                 <div className="relative h-[100px]">
                     <canvas ref={canvasRef} />
                 </div>

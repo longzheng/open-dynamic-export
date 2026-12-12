@@ -1,3 +1,5 @@
+import { inverterAvailability } from '../../helpers/inverterAvailability';
+import { queryState } from '../queryState';
 import { Card, CardHeader, CardBody, CardFooter } from '@heroui/card';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { clsx } from 'clsx';
@@ -16,22 +18,53 @@ export const Route = createFileRoute('/')({
     component: Index,
 });
 
-function Index() {
-    const { data: coordinatorStatus } = $api.useQuery(
-        'get',
-        '/api/coordinator/status',
-        undefined,
-        {
-            refetchInterval: 1_000,
-        },
-    );
+const inverterNotice = {
+    waiting: 'Waiting for the first inverter readings…',
+    partial:
+        'Some inverter readings are unavailable. Totals include only responding inverters.',
+    offline:
+        'No inverters are reporting. Solar and load readings may be inaccurate.',
+    complete: undefined,
+};
 
+function Index() {
+    const query = $api.useQuery('get', '/api/coordinator/status', undefined, {
+        refetchInterval: 1_000,
+    });
+
+    const phase = queryState(query);
+    const coordinatorStatus = query.data;
     if (!coordinatorStatus?.running) {
-        return null;
+        const message =
+            phase === 'loading'
+                ? 'Checking coordinator status…'
+                : phase === 'ready'
+                  ? 'The coordinator is stopped.'
+                  : 'Coordinator status unavailable. Waiting for the next update.';
+        return (
+            <Card>
+                <CardBody role="status">{message}</CardBody>
+            </Card>
+        );
     }
+
+    const notice =
+        phase === 'stale'
+            ? 'Refresh failed. Showing the last known readings and limits.'
+            : inverterNotice[
+                  inverterAvailability(
+                      coordinatorStatus.invertersDataCache,
+                      coordinatorStatus.derSample !== null,
+                  )
+              ];
 
     return (
         <div>
+            {notice && (
+                <p role="status" className="mb-4 text-amber-300">
+                    {notice}
+                </p>
+            )}
             <div className="mb-6">
                 <h2 className={clsx(title())}>Readings</h2>
             </div>

@@ -1,3 +1,5 @@
+import { DerReport } from './derReport.js';
+import { ScheduledTask } from '../../helpers/scheduledTask.js';
 import type { Logger } from 'pino';
 import deepEqual from 'fast-deep-equal';
 import { defaultPollPushRates, type SEP2Client } from '../client.js';
@@ -32,10 +34,10 @@ export class DerHelper {
     private client: SEP2Client;
     private config: Config | null = null;
     private logger: Logger;
-    private lastSentDerCapability: DERCapability | null = null;
-    private lastSentDerSettings: DERSettings | null = null;
-    private lastSentDerStatus: DERStatus | null = null;
-    private scheduledDerStatusTimer: NodeJS.Timeout | null = null;
+    private readonly derCapabilityReport = new DerReport<DERCapability>();
+    private readonly derSettingsReport = new DerReport<DERSettings>();
+    private readonly derStatusReport = new DerReport<DERStatus>();
+    private readonly statusTask = new ScheduledTask();
     private rampRateHelper: RampRateHelper;
 
     constructor({
@@ -52,12 +54,13 @@ export class DerHelper {
     }
 
     configureDer(config: Config) {
+        if (this.statusTask.phase === 'stopped') return;
         this.logger.debug({ config }, 'Updated DerHelper with config');
         const previousPollRate = this.config?.pollRate;
         this.config = config;
 
         if (
-            !this.scheduledDerStatusTimer ||
+            this.statusTask.phase === 'idle' ||
             previousPollRate !== config.pollRate
         ) {
             this.queueScheduledDerStatus();
@@ -65,12 +68,13 @@ export class DerHelper {
     }
 
     public onDerSample(derSample: DerSample) {
+        if (this.statusTask.phase === 'stopped') return;
         const derCapability = getDerCapabilityResponse(derSample);
 
         this.logger.trace(
             {
                 derCapability,
-                lastSentDerCapability: this.lastSentDerCapability,
+                lastSentDerCapability: this.derCapabilityReport.latest,
             },
             'DER capability',
         );
@@ -78,7 +82,7 @@ export class DerHelper {
         if (
             !this.isDerCapabilityEqual(
                 derCapability,
-                this.lastSentDerCapability,
+                this.derCapabilityReport.latest,
             )
         ) {
             void this.putDerCapability({ derCapability });
@@ -92,12 +96,14 @@ export class DerHelper {
         this.logger.trace(
             {
                 derSettings,
-                lastSentDerSettings: this.lastSentDerSettings,
+                lastSentDerSettings: this.derSettingsReport.latest,
             },
             'DER settings',
         );
 
-        if (!this.isDerSettingsEqual(derSettings, this.lastSentDerSettings)) {
+        if (
+            !this.isDerSettingsEqual(derSettings, this.derSettingsReport.latest)
+        ) {
             void this.putDerSettings({ derSettings });
         }
 
@@ -106,12 +112,12 @@ export class DerHelper {
         this.logger.trace(
             {
                 derStatus,
-                lastSentDerStatus: this.lastSentDerStatus,
+                lastSentDerStatus: this.derStatusReport.latest,
             },
             'DER status',
         );
 
-        if (!this.isDerStatusEqual(derStatus, this.lastSentDerStatus)) {
+        if (!this.isDerStatusEqual(derStatus, this.derStatusReport.latest)) {
             void this.putDerStatus({ derStatus });
         }
     }
@@ -121,11 +127,11 @@ export class DerHelper {
         this.queueScheduledDerStatus();
 
         try {
-            if (!this.lastSentDerStatus) {
+            if (!this.derStatusReport.latest) {
                 return;
             }
 
-            await this.putDerStatus({ derStatus: this.lastSentDerStatus });
+            await this.putDerStatus({ derStatus: this.derStatusReport.latest });
         } catch (error) {
             this.logger.error(
                 sanitizeRequestError(error),
@@ -139,11 +145,7 @@ export class DerHelper {
             throw new Error('DerHelper config is not set');
         }
 
-        if (this.scheduledDerStatusTimer) {
-            clearTimeout(this.scheduledDerStatusTimer);
-        }
-
-        this.scheduledDerStatusTimer = setTimeout(
+        this.statusTask.schedule(
             () => {
                 void this.updateDerStatus();
             },
@@ -167,23 +169,21 @@ export class DerHelper {
             return;
         }
 
-        this.lastSentDerCapability = derCapability;
-
         this.logger.info({ derCapability }, 'Sending DER capability');
 
         const response = generateDerCapability(derCapability);
         const xml = objectToXml(response);
 
         try {
-            await this.client.put(this.config.der.derCapabilityLink.href, xml);
+            const href = this.config.der.derCapabilityLink.href;
+            await this.derCapabilityReport.send(derCapability, () =>
+                this.client.put(href, xml),
+            );
         } catch (error) {
             this.logger.error(
                 sanitizeRequestError(error),
                 'Error updating DER capability',
             );
-
-            // reset cached DER capability so that we attempt to resend
-            this.lastSentDerCapability = null;
         }
     }
 
@@ -200,23 +200,21 @@ export class DerHelper {
             return;
         }
 
-        this.lastSentDerSettings = derSettings;
-
         this.logger.info({ derSettings }, 'Sending DER settings');
 
         const response = generateDerSettingsResponse(derSettings);
         const xml = objectToXml(response);
 
         try {
-            await this.client.put(this.config.der.derSettingsLink.href, xml);
+            const href = this.config.der.derSettingsLink.href;
+            await this.derSettingsReport.send(derSettings, () =>
+                this.client.put(href, xml),
+            );
         } catch (error) {
             this.logger.error(
                 sanitizeRequestError(error),
                 'Error updating DER settings',
             );
-
-            // reset cached DER settings so that we attempt to resend
-            this.lastSentDerSettings = null;
         }
     }
 
@@ -229,23 +227,21 @@ export class DerHelper {
             return;
         }
 
-        this.lastSentDerStatus = derStatus;
-
         this.logger.info({ derStatus }, 'Sending DER status');
 
         const response = generateDerStatusResponse(derStatus);
         const xml = objectToXml(response);
 
         try {
-            await this.client.put(this.config.der.derStatusLink.href, xml);
+            const href = this.config.der.derStatusLink.href;
+            await this.derStatusReport.send(derStatus, () =>
+                this.client.put(href, xml),
+            );
         } catch (error) {
             this.logger.error(
                 sanitizeRequestError(error),
                 'Error updating DER status',
             );
-
-            // reset cached DER status so that we attempt to resend
-            this.lastSentDerStatus = null;
         }
     }
 
@@ -279,9 +275,7 @@ export class DerHelper {
     }
 
     public destroy() {
-        if (this.scheduledDerStatusTimer) {
-            clearTimeout(this.scheduledDerStatusTimer);
-        }
+        this.statusTask.stop();
     }
 }
 

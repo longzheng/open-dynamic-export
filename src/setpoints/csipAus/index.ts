@@ -1,3 +1,4 @@
+import { ScheduledTask } from '../../helpers/scheduledTask.js';
 import type { Logger } from 'pino';
 import type {
     InverterControlLimit,
@@ -101,10 +102,15 @@ export class CsipAusSetpoint implements SetpointType {
     private sep2Client: SEP2Client;
     private derControlsHelper: DerControlsHelper;
     private rampRateHelper: RampRateHelper;
+    // A pending rediscovery leaves the current capability status intact
+    // until the debounce/backoff expires.
     private discovery: Discovery;
-    private connected = false;
-    private destroyed = false;
-    private rediscoverTimer: NodeJS.Timeout | null = null;
+    private connection:
+        | 'discovering'
+        | 'connected'
+        | 'disconnected'
+        | 'stopped' = 'discovering';
+    private readonly rediscovery = new ScheduledTask();
     private rediscoverBackoff = new RediscoverBackoff({
         minDelayMs: rediscoverMinDelayMs,
         maxDelayMs: rediscoverMaxDelayMs,
@@ -222,6 +228,7 @@ export class CsipAusSetpoint implements SetpointType {
                 new FunctionSetAssignmentsListHelper({
                     client,
                     loadCache: loadFsaCache,
+                    nmi: this.csipAusConfig.nmi,
                 }),
             mirrorUsagePointListHelper: new MirrorUsagePointListHelper({
                 client,
@@ -338,6 +345,10 @@ export class CsipAusSetpoint implements SetpointType {
             });
         });
 
+        run.functionSetAssignmentsListHelper.on('events', (data) => {
+            if (!isStopped()) this.derControlsHelper.updateEvents(data);
+        });
+
         run.functionSetAssignmentsListHelper.on(
             'data',
             (functionSetAssignmentsList) => {
@@ -364,7 +375,7 @@ export class CsipAusSetpoint implements SetpointType {
                     return;
                 }
 
-                this.updateConnected(true);
+                this.setConnection('connected');
 
                 this.logger.debug(
                     { deviceCapability },
@@ -388,7 +399,7 @@ export class CsipAusSetpoint implements SetpointType {
                     return;
                 }
 
-                this.updateConnected(false);
+                this.setConnection('disconnected');
             });
     }
 
@@ -406,18 +417,17 @@ export class CsipAusSetpoint implements SetpointType {
     }
 
     private restartDiscovery() {
-        this.updateConnected(false);
+        this.setConnection('discovering');
+        // A 403 during cold startup must not skip the outstanding default
+        // lookup. After startup preserve in-memory controls across retries.
+        const loadFsaCache = this.restoringDefault;
         this.stopDiscovery(this.discovery);
-
-        // the FSA disk cache holds the previous registration's data. The
-        // controls currently in effect are kept in memory by DerControlsHelper
-        // and the schedulers until the server sends fresh data.
-        this.discovery = this.createDiscovery({ loadFsaCache: false });
+        this.discovery = this.createDiscovery({ loadFsaCache });
         this.startDiscovery(this.discovery);
     }
 
     private scheduleRediscover({ reason }: { reason: string }) {
-        if (this.destroyed || this.rediscoverTimer) {
+        if (this.rediscovery.phase !== 'idle') {
             return;
         }
 
@@ -431,13 +441,7 @@ export class CsipAusSetpoint implements SetpointType {
             'SEP2 server returned 403 Forbidden, scheduling SEP2 re-discovery',
         );
 
-        this.rediscoverTimer = setTimeout(() => {
-            this.rediscoverTimer = null;
-
-            if (this.destroyed) {
-                return;
-            }
-
+        this.rediscovery.schedule(() => {
             // back off in case the server is not ready to register us again
             this.rediscoverBackoff.onRediscover();
 
@@ -507,27 +511,34 @@ export class CsipAusSetpoint implements SetpointType {
         };
     }
 
+    get restoringDefault() {
+        return this.discovery.functionSetAssignmentsListHelper.restoringDefault;
+    }
+
     getStatus() {
         return {
-            connected: this.connected,
+            connected: this.connection === 'connected',
             lfdi: this.sep2Client.lfdi,
             sfdi: this.sep2Client.sfdi,
         };
     }
 
     updateSep2ControlsData(data: DerControlsHelperChangedData) {
+        if (this.connection === 'stopped') return;
         for (const scheduler of Object.values(this.schedulerByControlType)) {
             scheduler.updateControlsData(data);
         }
     }
 
     onDerSample(derSample: DerSample) {
+        if (this.connection === 'stopped') return;
         this.rampRateHelper.onDerSample(derSample);
         this.discovery.derHelper.onDerSample(derSample);
         this.discovery.mirrorUsagePointListHelper.addDerSample(derSample);
     }
 
     onSiteSample(siteSample: SiteSample) {
+        if (this.connection === 'stopped') return;
         this.discovery.mirrorUsagePointListHelper.addSiteSample(siteSample);
     }
 
@@ -735,25 +746,21 @@ export class CsipAusSetpoint implements SetpointType {
     }
 
     destroy(): void {
+        if (this.connection === 'stopped') return;
         this.logger.info('Destroying CSIP-AUS setpoint');
-        this.destroyed = true;
-
-        if (this.rediscoverTimer) {
-            clearTimeout(this.rediscoverTimer);
-            this.rediscoverTimer = null;
-        }
-
+        this.connection = 'stopped';
+        this.rediscovery.stop();
         this.sep2Client.removeAllListeners();
         this.stopDiscovery(this.discovery);
         this.derControlsHelper.destroy();
     }
 
-    private updateConnected(connected: boolean) {
-        if (this.connected === connected) {
-            return;
-        }
-
-        this.connected = connected;
+    private setConnection(next: 'discovering' | 'connected' | 'disconnected') {
+        if (this.connection === 'stopped') return;
+        const wasConnected = this.connection === 'connected';
+        this.connection = next;
+        const connected = next === 'connected';
+        if (wasConnected === connected) return;
         this.logger.info({ connected }, 'CSIP-AUS connected state changed');
     }
 }

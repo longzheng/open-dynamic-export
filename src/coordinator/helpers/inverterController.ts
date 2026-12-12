@@ -1,3 +1,4 @@
+import { ScheduledTask } from '../../helpers/scheduledTask.js';
 import { Decimal } from 'decimal.js';
 import type { Logger } from 'pino';
 import { differenceInSeconds } from 'date-fns';
@@ -94,9 +95,8 @@ export class InverterController {
     // we take a time weighted average of the last few seconds to smooth out the control values
     private secondsToSample: number;
     private intervalSeconds: number;
-    private controlLimitsLoopTimer: NodeJS.Timeout | null = null;
-    private applyControlLoopTimer: NodeJS.Timeout | null = null;
-    private abortController: AbortController;
+    private readonly limitsLoop = new ScheduledTask();
+    private readonly controlLoop = new ScheduledTask();
     private batteryChargeBufferWatts: number | null = null;
 
     constructor({
@@ -119,7 +119,6 @@ export class InverterController {
             config.battery?.chargeBufferWatts ?? null;
         this.setpoints = setpoints;
         this.logger = pinoLogger.child({ module: 'InverterController' });
-        this.abortController = new AbortController();
         this.onControl = onControl;
 
         this.updateControlLimitsLoop();
@@ -167,6 +166,16 @@ export class InverterController {
     }
 
     private updateControlLimitsLoop() {
+        if (!this.limitsLoop.begin()) return;
+        // Keep controlLimitsCache null until the first default lookup resolves.
+        // Otherwise the actuator can use an unconstrained initial calculation.
+        if (this.setpoints.csipAus?.restoringDefault) {
+            this.limitsLoop.schedule(
+                () => this.updateControlLimitsLoop(),
+                1000,
+            );
+            return;
+        }
         const start = performance.now();
 
         const controlLimitsBySetpoint = objectFromEntriesWithType(
@@ -214,21 +223,28 @@ export class InverterController {
         // update at most every 1 second
         const delay = Math.max(1000 - duration, 0);
 
-        this.controlLimitsLoopTimer = setTimeout(() => {
+        this.limitsLoop.schedule(() => {
             void this.updateControlLimitsLoop();
         }, delay);
     }
 
     private async applyControlLoop() {
+        const current = this.controlLoop.begin();
+        if (!current) return;
         const start = performance.now();
 
-        const inverterConfiguration = this.getInverterConfiguration();
+        const decision = this.getInverterConfiguration();
 
         try {
-            if (!inverterConfiguration) {
-                this.logger.warn('Inverter configuration is not calculated');
+            if (decision.type === 'waiting') {
+                this.logger.warn(
+                    { reason: decision.reason },
+                    'Inverter configuration is not calculated',
+                );
             } else {
+                const { inverterConfiguration } = decision;
                 await this.onControl(inverterConfiguration);
+                if (!current()) return;
 
                 this.logger.info(
                     {
@@ -244,7 +260,7 @@ export class InverterController {
         } catch (error) {
             this.logger.error(error, 'Failed to set inverter control values');
         } finally {
-            if (!this.abortController.signal.aborted) {
+            if (current()) {
                 const end = performance.now();
                 const duration = end - start;
 
@@ -260,17 +276,18 @@ export class InverterController {
                     0,
                 );
 
-                this.applyControlLoopTimer = setTimeout(() => {
+                this.controlLoop.schedule(() => {
                     void this.applyControlLoop();
                 }, delay);
             }
         }
     }
 
-    private getInverterConfiguration(): InverterConfiguration | null {
+    private getInverterConfiguration():
+        | { type: 'waiting'; reason: 'limits' | 'samples' }
+        | { type: 'ready'; inverterConfiguration: InverterConfiguration } {
         if (!this.controlLimitsCache) {
-            this.logger.warn('Control limits not available');
-            return null;
+            return { type: 'waiting', reason: 'limits' };
         }
 
         const now = new Date();
@@ -292,8 +309,13 @@ export class InverterController {
             );
 
         if (!recentDerSamples.length || !recentSiteSamples.length) {
-            this.logger.warn('No recent DER or site samples');
-            return null;
+            // Only power regulation needs measurements. Keep enforcing stops
+            // during a meter outage, and wait for fresh data before resuming.
+            const stop = resolveStopCommand(
+                this.controlLimitsCache.activeInverterControlLimit,
+            );
+            if (stop) return { type: 'ready', inverterConfiguration: stop };
+            return { type: 'waiting', reason: 'samples' };
         }
 
         const averagedSolarWatts = timeWeightedAverage(
@@ -414,20 +436,28 @@ export class InverterController {
             }
         })();
 
-        return rampedInverterConfiguration;
+        return {
+            type: 'ready',
+            inverterConfiguration: rampedInverterConfiguration,
+        };
     }
 
     public destroy() {
-        this.abortController.abort();
-
-        if (this.controlLimitsLoopTimer) {
-            clearTimeout(this.controlLimitsLoopTimer);
-        }
-
-        if (this.applyControlLoopTimer) {
-            clearTimeout(this.applyControlLoopTimer);
-        }
+        this.limitsLoop.stop();
+        this.controlLoop.stop();
     }
+}
+
+// CSIP-AUS §5.2.4 allows disconnection to satisfy de-energization.
+// The reverse would issue a connect command on both SunSpec and SMA.
+function resolveStopCommand(limit: ActiveInverterControlLimit) {
+    if ((limit.opModConnect?.value ?? defaultValues.opModConnect) === false) {
+        return { type: 'disconnect' } as const;
+    }
+    if ((limit.opModEnergize?.value ?? defaultValues.opModEnergize) === false) {
+        return { type: 'deenergize' } as const;
+    }
+    return undefined;
 }
 
 export function calculateInverterConfiguration({
@@ -454,15 +484,8 @@ export function calculateInverterConfiguration({
         'activeInverterControlLimit',
     );
 
-    const energize =
-        activeInverterControlLimit.opModEnergize?.value ??
-        defaultValues.opModEnergize;
-
-    const connect =
-        activeInverterControlLimit.opModConnect?.value ??
-        defaultValues.opModConnect;
-
-    const disconnect = energize === false || connect === false;
+    const stop = resolveStopCommand(activeInverterControlLimit);
+    const disconnect = stop !== undefined;
 
     const exportLimitWatts =
         activeInverterControlLimit.opModExpLimW?.value ??
@@ -515,13 +538,7 @@ export function calculateInverterConfiguration({
         'calculated values',
     );
 
-    if (energize === false) {
-        return { type: 'deenergize' };
-    }
-
-    if (connect === false) {
-        return { type: 'disconnect' };
-    }
+    if (stop) return stop;
 
     return {
         type: 'limit',

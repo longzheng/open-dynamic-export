@@ -101,4 +101,23 @@ describe('withRetry', () => {
 
         await expect(retryPromise).rejects.toThrow('Operation was aborted');
     });
+
+    it('does not retry after shutdown during the delay', async () => {
+        const abortController = new AbortController();
+        const fn = vi.fn().mockRejectedValue(new Error('failed'));
+        const result = withRetry(fn, {
+            attempts: 2,
+            functionName: 'test',
+            delayMilliseconds: 100,
+            abortController,
+        });
+        await vi.advanceTimersByTimeAsync(10);
+        abortController.abort();
+        const rejected = expect(result).rejects.toThrow(
+            'Operation was aborted',
+        );
+        await vi.advanceTimersByTimeAsync(100);
+        await rejected;
+        expect(fn).toHaveBeenCalledOnce();
+    });
 });

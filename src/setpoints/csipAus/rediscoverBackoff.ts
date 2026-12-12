@@ -8,8 +8,11 @@ export class RediscoverBackoff {
     private readonly minDelayMs: number;
     private readonly maxDelayMs: number;
     private readonly healthyAfterMs: number;
-    private delayMs: number;
-    private lastRediscoverAt: number | null = null;
+    private state:
+        | { type: 'healthy' }
+        | { type: 'recovering'; lastRediscoverAt: number; delayMs: number } = {
+        type: 'healthy',
+    };
 
     constructor({
         minDelayMs,
@@ -23,25 +26,33 @@ export class RediscoverBackoff {
         this.minDelayMs = minDelayMs;
         this.maxDelayMs = maxDelayMs;
         this.healthyAfterMs = healthyAfterMs;
-        this.delayMs = minDelayMs;
     }
 
     // call when scope is lost: how long to wait before re-running discovery
     getDelayMs(now = Date.now()): number {
         if (
-            this.lastRediscoverAt !== null &&
-            now - this.lastRediscoverAt >= this.healthyAfterMs
+            this.state.type === 'recovering' &&
+            now - this.state.lastRediscoverAt >= this.healthyAfterMs
         ) {
             // the last recovery held, so this is a new loss of scope
-            this.delayMs = this.minDelayMs;
+            this.state = { type: 'healthy' };
         }
 
-        return this.delayMs;
+        return this.state.type === 'healthy'
+            ? this.minDelayMs
+            : this.state.delayMs;
     }
 
     // call when discovery is re-run
     onRediscover(now = Date.now()) {
-        this.lastRediscoverAt = now;
-        this.delayMs = Math.min(this.delayMs * 2, this.maxDelayMs);
+        const delayMs =
+            this.state.type === 'healthy'
+                ? this.minDelayMs
+                : this.state.delayMs;
+        this.state = {
+            type: 'recovering',
+            lastRediscoverAt: now,
+            delayMs: Math.min(delayMs * 2, this.maxDelayMs),
+        };
     }
 }

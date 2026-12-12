@@ -244,4 +244,35 @@ describe('PollableResource', () => {
         await vi.advanceTimersByTimeAsync(30_000);
         expect(dataHandler).toHaveBeenCalledTimes(0);
     });
+
+    it('ignores an old completion after refresh and stops inside a data listener', async () => {
+        const old = Promise.withResolvers<MockResponse>();
+        const get = vi
+            .fn<() => Promise<MockResponse>>()
+            .mockReturnValueOnce(old.promise)
+            .mockResolvedValue({ hello: 'fresh', pollRate: 1 });
+        class Resource extends PollableResource<MockResponse> {
+            get() {
+                return get();
+            }
+        }
+        const resource = new Resource({
+            client: sep2Client,
+            url: '/test',
+            defaultPollRateSeconds: 5,
+        });
+        const data = vi.fn();
+        resource.on('data', data);
+        await resource.poll();
+        old.resolve({ hello: 'old', pollRate: 30 });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(data).toHaveBeenCalledOnce();
+        expect(data).toHaveBeenCalledWith({ hello: 'fresh', pollRate: 1 });
+        resource.once('data', () => resource.destroy());
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(vi.getTimerCount()).toBe(0);
+        await resource.poll();
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(get).toHaveBeenCalledTimes(3);
+    });
 });

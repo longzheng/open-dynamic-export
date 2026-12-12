@@ -35,6 +35,7 @@ export class DerControlsHelper extends EventEmitter<{
 }> {
     private logger: Logger;
     private derControlResponseHelper: DerControlResponseHelper;
+    private fallbackControl: FallbackControl = { type: 'none' };
     private cachedControlsData: MergedControlsData[] = [];
 
     constructor({ client }: { client: SEP2Client }) {
@@ -47,6 +48,13 @@ export class DerControlsHelper extends EventEmitter<{
     }
 
     updateFsaData(fsaData: FunctionSetAssignmentsListData) {
+        this.fallbackControl = getDefaultDerControl(fsaData);
+        this.updateEvents(fsaData);
+    }
+
+    // A live event for one assignment must not clear another assignment's
+    // default while its program list is being discovered.
+    updateEvents(fsaData: FunctionSetAssignmentsListData) {
         const now = new Date();
 
         // assumptions
@@ -60,7 +68,6 @@ export class DerControlsHelper extends EventEmitter<{
         //      clients SHALL NOT assume the Event has been cancelled. Client devices SHALL only act on a
         //      cancellation as indicated in the rules above or an update to the Event’s Status attribute
 
-        const defaultControl = getDefaultDerControl(fsaData);
         const newControlsData = mapMergedControlsData({ fsaData })
             // because we merged all controls across different programs and FSAs, they are ordered by FSAs/programs
             // sort all controls across all programs and FSAs
@@ -140,7 +147,7 @@ export class DerControlsHelper extends EventEmitter<{
 
         this.emit('data', {
             activeOrScheduledControls,
-            fallbackControl: defaultControl,
+            fallbackControl: this.fallbackControl,
         });
 
         this.cachedControlsData = activeOrScheduledControls;

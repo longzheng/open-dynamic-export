@@ -1,3 +1,4 @@
+import { ScheduledTask } from '../../helpers/scheduledTask.js';
 import EventEmitter from 'events';
 import type { PollRate } from '../models/pollRate.js';
 import type { SEP2Client } from '../client.js';
@@ -14,8 +15,7 @@ export abstract class PollableResource<
     private url: string;
     private defaultPollRateSeconds: number;
     private lastResponsePollRate: PollRate = null;
-    private pollTimerId: NodeJS.Timeout | null = null;
-    private abortController: AbortController;
+    private readonly polling = new ScheduledTask();
 
     constructor({
         client,
@@ -31,7 +31,6 @@ export abstract class PollableResource<
         this.client = client;
         this.url = url;
         this.defaultPollRateSeconds = defaultPollRateSeconds;
-        this.abortController = new AbortController();
 
         void this.poll();
     }
@@ -43,20 +42,18 @@ export abstract class PollableResource<
     }): Promise<ResponseType>;
 
     public async poll() {
-        // cancel any existing poll timer
-        if (this.pollTimerId) {
-            clearTimeout(this.pollTimerId);
-        }
+        const current = this.polling.begin();
+        if (!current) return;
 
         const response = await (async () => {
             try {
                 return await this.get({
                     client: this.client,
                     url: this.url,
-                    signal: this.abortController.signal,
+                    signal: this.polling.controller.signal,
                 });
             } catch (error) {
-                if (this.abortController.signal.aborted) {
+                if (!current()) {
                     return null;
                 }
 
@@ -70,29 +67,26 @@ export abstract class PollableResource<
             }
         })();
 
-        if (this.abortController.signal.aborted) {
+        if (!current()) {
             return;
         }
 
         if (response) {
             this.lastResponsePollRate = response.pollRate;
             this.emit('data', response);
+            if (!current()) return;
         }
 
         const pollRate =
             this.lastResponsePollRate || this.defaultPollRateSeconds;
 
         // schedule next poll
-        this.pollTimerId = setTimeout(() => {
+        this.polling.schedule(() => {
             void this.poll();
         }, pollRate * 1000);
     }
 
     public destroy() {
-        this.abortController.abort();
-
-        if (this.pollTimerId) {
-            clearTimeout(this.pollTimerId);
-        }
+        this.polling.stop();
     }
 }

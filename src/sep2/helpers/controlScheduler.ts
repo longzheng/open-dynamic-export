@@ -47,6 +47,30 @@ export type ControlSchedule = {
     replyToHref: string | undefined;
 };
 
+type ScheduleState =
+    | { type: 'fallback'; schedule: null }
+    | { type: 'active'; schedule: RandomizedControlSchedule };
+
+// Schedule identity is the mRID. Repeated polls must preserve the randomized
+// interval and must not acknowledge the same transition twice.
+function scheduleTransition(
+    previous: ScheduleState,
+    next: RandomizedControlSchedule | null,
+    now: Date,
+) {
+    if (previous.schedule?.mRID === next?.mRID) return;
+    const state: ScheduleState = next
+        ? { type: 'active', schedule: next }
+        : { type: 'fallback', schedule: null };
+    const exit =
+        previous.type === 'fallback'
+            ? 'none'
+            : previous.schedule.effectiveEndExclusive <= now
+              ? 'completed'
+              : 'aborted';
+    return { state, exit } as const;
+}
+
 export class ControlSchedulerHelper<ControlKey extends ControlType> {
     private client: SEP2Client;
     private derControlResponseHelper: DerControlResponseHelper;
@@ -56,7 +80,7 @@ export class ControlSchedulerHelper<ControlKey extends ControlType> {
         type: 'none',
     };
     private controlSchedules: RandomizedControlSchedule[] = [];
-    private activeControlSchedule: RandomizedControlSchedule | null = null;
+    private state: ScheduleState = { type: 'fallback', schedule: null };
     private supersededControlMRIDs = new CappedArrayStack<string>({
         limit: 1000,
     });
@@ -123,7 +147,7 @@ export class ControlSchedulerHelper<ControlKey extends ControlType> {
         });
 
         this.controlSchedules = applyRandomizationToControlSchedule({
-            activeControlSchedule: this.activeControlSchedule,
+            activeControlSchedule: this.state.schedule,
             controlSchedules: generatedControlSchedules,
         });
 
@@ -140,36 +164,25 @@ export class ControlSchedulerHelper<ControlKey extends ControlType> {
         const newActiveControlSchedule =
             this.findActiveControlScheduleForNow(now);
 
-        if (
-            this.activeControlSchedule?.mRID !== newActiveControlSchedule?.mRID
-        ) {
-            this.handleActiveControlScheduleChange({
-                newActiveControlSchedule,
-                now,
-            });
-        }
-
+        this.transitionTo(newActiveControlSchedule, now);
         return this.getCurrentControlBaseValue();
     }
 
-    private handleActiveControlScheduleChange({
-        newActiveControlSchedule,
-        now,
-    }: {
-        newActiveControlSchedule: RandomizedControlSchedule | null;
-        now: Date;
-    }) {
-        const previousActiveControlSchedule = this.activeControlSchedule;
-        this.activeControlSchedule = newActiveControlSchedule;
+    private transitionTo(
+        newActiveControlSchedule: RandomizedControlSchedule | null,
+        now: Date,
+    ) {
+        const transition = scheduleTransition(
+            this.state,
+            newActiveControlSchedule,
+            now,
+        );
+        if (!transition) return;
+        const previousActiveControlSchedule = this.state.schedule;
+        this.state = transition.state;
 
-        // if the schedule should be changed
         if (previousActiveControlSchedule) {
-            const activeControlScheduleEnd =
-                previousActiveControlSchedule.effectiveEndExclusive;
-            const activeControlScheduleEndedSuccessfully =
-                activeControlScheduleEnd <= now;
-
-            if (activeControlScheduleEndedSuccessfully) {
+            if (transition.exit === 'completed') {
                 this.logger.info(
                     {
                         activeControlSchedule: previousActiveControlSchedule,
@@ -230,13 +243,13 @@ export class ControlSchedulerHelper<ControlKey extends ControlType> {
 
     private getCurrentControlBaseValue(): DERControlBaseValueOfType<ControlKey> {
         writeControlSchedulerPoints({
-            activeControlSchedule: this.activeControlSchedule,
+            activeControlSchedule: this.state.schedule,
             controlType: this.controlType,
             fallbackControl: this.fallbackControl,
         });
 
-        if (this.activeControlSchedule) {
-            const controlBase = this.activeControlSchedule.derControlBase;
+        if (this.state.type === 'active') {
+            const controlBase = this.state.schedule.derControlBase;
 
             return {
                 type: 'active',

@@ -8,13 +8,13 @@ import type { EndDevice } from '../models/endDevice.js';
 import { MirrorUsagePointSiteHelper } from './mirrorUsagePointSite.js';
 import { MirrorUsagePointDerHelper } from './mirrorUsagePointDer.js';
 import { getListAll } from './pagination.js';
+import { ResourceLink } from './resourceLink.js';
 import { PollableResource } from './pollableResource.js';
 
 export class MirrorUsagePointListHelper {
-    private href: string | null = null;
     private client: SEP2Client;
-    private mirrorUsagePointListPollableResource: MirrorUsagePointListPollableResource | null =
-        null;
+    private readonly link =
+        new ResourceLink<MirrorUsagePointListPollableResource>();
     private mirrorUsagePointSite: MirrorUsagePointSiteHelper;
     private mirrorUsagePointDer: MirrorUsagePointDerHelper;
 
@@ -31,29 +31,24 @@ export class MirrorUsagePointListHelper {
     }
 
     updateHref({ href }: { href: string }) {
-        if (this.href !== href) {
-            this.href = href;
-
-            this.mirrorUsagePointListPollableResource?.destroy();
-
-            this.mirrorUsagePointListPollableResource =
-                new MirrorUsagePointListPollableResource({
-                    client: this.client,
-                    url: href,
-                    defaultPollRateSeconds:
-                        defaultPollPushRates.mirrorUsagePointPush,
-                }).on('data', (data) => {
-                    void this.mirrorUsagePointSite.updateMirrorUsagePointList({
-                        mirrorUsagePoints: data.mirrorUsagePoints,
-                        mirrorUsagePointListHref: href,
-                    });
-
-                    void this.mirrorUsagePointDer.updateMirrorUsagePointList({
-                        mirrorUsagePoints: data.mirrorUsagePoints,
-                        mirrorUsagePointListHref: href,
-                    });
+        this.link.update(href, () =>
+            new MirrorUsagePointListPollableResource({
+                client: this.client,
+                url: href,
+                defaultPollRateSeconds:
+                    defaultPollPushRates.mirrorUsagePointPush,
+            }).on('data', (data) => {
+                void this.mirrorUsagePointSite.updateMirrorUsagePointList({
+                    mirrorUsagePoints: data.mirrorUsagePoints,
+                    mirrorUsagePointListHref: href,
                 });
-        }
+
+                void this.mirrorUsagePointDer.updateMirrorUsagePointList({
+                    mirrorUsagePoints: data.mirrorUsagePoints,
+                    mirrorUsagePointListHref: href,
+                });
+            }),
+        );
 
         return this;
     }
@@ -64,7 +59,7 @@ export class MirrorUsagePointListHelper {
     }
 
     public destroy() {
-        this.mirrorUsagePointListPollableResource?.destroy();
+        this.link.destroy();
         this.mirrorUsagePointSite.destroy();
         this.mirrorUsagePointDer.destroy();
     }

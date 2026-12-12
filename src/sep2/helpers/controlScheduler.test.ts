@@ -6,6 +6,7 @@ import { generateMockFunctionSetAssignments } from '../../../tests/sep2/Function
 import { mockCert, mockKey } from '../../../tests/sep2/cert.js';
 import { CappedArrayStack } from '../../helpers/cappedArrayStack.js';
 import { SEP2Client } from '../client.js';
+import { ResponseStatus } from '../models/responseStatus.js';
 import { ResponseRequiredType } from '../models/responseRequired.js';
 import type { MergedControlsData } from './derControls.js';
 import {
@@ -533,6 +534,25 @@ describe('ControlSchedulerHelper', () => {
         generationLimitScheduler.getActiveScheduleDerControlBaseValue();
 
         expect(postSpy).toHaveBeenCalledTimes(1);
+        exportLimitScheduler.updateControlsData({
+            activeOrScheduledControls: [],
+            fallbackControl: { type: 'none' },
+        });
+        expect(
+            exportLimitScheduler.getActiveScheduleDerControlBaseValue().type,
+        ).toBe('none');
+        // Early removal is an abort, not a completion.
+        expect(postSpy).toHaveBeenCalledTimes(1);
+        vi.setSystemTime(new Date('2024-01-01T00:01:00Z'));
+        expect(
+            generationLimitScheduler.getActiveScheduleDerControlBaseValue()
+                .type,
+        ).toBe('none');
+        generationLimitScheduler.getActiveScheduleDerControlBaseValue();
+        expect(postSpy).toHaveBeenCalledTimes(2);
+        expect(postSpy.mock.calls[1]?.[1]).toContain(
+            `<status>${ResponseStatus.EventCompleted}</status>`,
+        );
     });
 });
 

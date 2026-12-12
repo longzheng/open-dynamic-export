@@ -12,19 +12,21 @@ import type {
 } from './inverterController.js';
 
 export class Publish {
-    private mqtt:
+    private state:
+        | { type: 'disabled' | 'stopped' }
         | {
+              type: 'publishing';
+              lastPublishedMeters?: string;
               client: mqtt.MqttClient;
               activeInverterControlLimitTopic: string;
               csipAusTopic: string;
               metersTopic: string;
-          }
-        | undefined;
-    private lastPublishedMeters: string | undefined;
+          } = { type: 'disabled' };
 
     constructor({ config }: { config: Pick<Config, 'publish'> }) {
         if (config.publish?.mqtt) {
-            this.mqtt = {
+            this.state = {
+                type: 'publishing',
                 client: mqtt.connect(config.publish.mqtt.host, {
                     username: config.publish.mqtt.username,
                     password: config.publish.mqtt.password,
@@ -45,11 +47,11 @@ export class Publish {
     }: {
         limit: ActiveInverterControlLimit;
     }) {
-        if (this.mqtt) {
+        if (this.state.type === 'publishing') {
             const payload = JSON.stringify(limit);
 
-            this.mqtt.client.publish(
-                this.mqtt.activeInverterControlLimitTopic,
+            this.state.client.publish(
+                this.state.activeInverterControlLimitTopic,
                 payload,
             );
         }
@@ -68,7 +70,7 @@ export class Publish {
         setGradW: number;
         schedules: CsipAusControlSchedules;
     }) {
-        if (this.mqtt) {
+        if (this.state.type === 'publishing') {
             const payload = JSON.stringify({
                 connected,
                 limit,
@@ -77,7 +79,7 @@ export class Publish {
                 schedules,
             });
 
-            this.mqtt.client.publish(this.mqtt.csipAusTopic, payload);
+            this.state.client.publish(this.state.csipAusTopic, payload);
         }
     }
 
@@ -90,7 +92,7 @@ export class Publish {
         derSample: DerSample | null;
         loadWatts: number | null;
     }) {
-        if (!this.mqtt) {
+        if (this.state.type !== 'publishing') {
             return;
         }
 
@@ -115,13 +117,15 @@ export class Publish {
                 : null;
 
         const payload = JSON.stringify({ site, solar, load });
-        if (payload !== this.lastPublishedMeters) {
-            this.mqtt.client.publish(this.mqtt.metersTopic, payload);
-            this.lastPublishedMeters = payload;
+        if (payload !== this.state.lastPublishedMeters) {
+            this.state.client.publish(this.state.metersTopic, payload);
+            this.state.lastPublishedMeters = payload;
         }
     }
 
     destroy() {
-        this.mqtt?.client.end();
+        const previous = this.state;
+        this.state = { type: 'stopped' };
+        if (previous.type === 'publishing') previous.client.end();
     }
 }

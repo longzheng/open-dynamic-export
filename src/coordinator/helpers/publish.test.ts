@@ -339,3 +339,20 @@ const solarSample = {
     ...solarReading,
     invertersCount: 1,
 };
+
+it('does not publish or close again after shutdown', () => {
+    const end = vi.fn();
+    const publish = vi.fn();
+    connectMock.mockReturnValue({ end, publish });
+    const publisher = new Publish({
+        config: {
+            publish: { mqtt: { host: 'mqtt://localhost', topic: 'limits' } },
+        },
+    });
+    publisher.destroy();
+    publisher.destroy();
+    publisher.onCsipAus(csipAusPayload);
+    publisher.onMeters({ site: null, derSample: null, loadWatts: null });
+    expect(publish).not.toHaveBeenCalled();
+    expect(end).toHaveBeenCalledOnce();
+});

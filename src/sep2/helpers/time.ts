@@ -3,12 +3,12 @@ import { defaultPollPushRates, type SEP2Client } from '../client.js';
 import type { Time } from '../models/time.js';
 import { parseTimeXml } from '../models/time.js';
 import { pinoLogger } from '../../helpers/logger.js';
+import { ResourceLink } from './resourceLink.js';
 import { PollableResource } from './pollableResource.js';
 
 export class TimeHelper {
-    private href: string | null = null;
     private client: SEP2Client;
-    private timePollableResource: TimePollableResource | null = null;
+    private readonly link = new ResourceLink<TimePollableResource>();
     private logger: Logger;
 
     constructor({ client }: { client: SEP2Client }) {
@@ -17,20 +17,16 @@ export class TimeHelper {
     }
 
     public updateHref({ href }: { href: string }) {
-        if (this.href !== href) {
-            this.href = href;
-
-            this.timePollableResource?.destroy();
-
-            this.timePollableResource = new TimePollableResource({
+        this.link.update(href, () =>
+            new TimePollableResource({
                 client: this.client,
                 url: href,
                 defaultPollRateSeconds:
                     defaultPollPushRates.deviceCapabilityPoll,
             }).on('data', (data) => {
                 this.assertTime(data);
-            });
-        }
+            }),
+        );
 
         return this;
     }
@@ -52,7 +48,7 @@ export class TimeHelper {
     }
 
     public destroy() {
-        this.timePollableResource?.destroy();
+        this.link.destroy();
     }
 }
 

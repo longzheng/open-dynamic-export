@@ -1,5 +1,4 @@
-import mqtt from 'mqtt';
-import * as v from 'valibot';
+import { MqttSubscription } from '../../connections/mqttSubscription.js';
 import {
     type InverterDataBase,
     inverterDataSchema,
@@ -9,8 +8,7 @@ import { InverterDataPollerBase } from '../inverterDataPollerBase.js';
 import type { Config } from '../../helpers/configSchema.js';
 
 export class MqttInverterDataPoller extends InverterDataPollerBase {
-    private client: mqtt.MqttClient;
-    private cachedMessage: InverterDataBase | null = null;
+    private readonly subscription: MqttSubscription<InverterDataBase>;
 
     constructor({
         mqttConfig,
@@ -28,48 +26,26 @@ export class MqttInverterDataPoller extends InverterDataPollerBase {
             inverterIndex,
         });
 
-        this.client = mqtt.connect(mqttConfig.host, {
-            username: mqttConfig.username,
-            password: mqttConfig.password,
-        });
-
-        this.client.on('connect', () => {
-            this.client.subscribe(mqttConfig.topic);
-        });
-
-        this.client.on('message', (_topic, message) => {
-            const data = message.toString();
-
-            const result = v.safeParse(inverterDataSchema, JSON.parse(data));
-
-            if (!result.success) {
-                this.logger.error(
-                    {
-                        error: result.issues,
-                        data,
-                    },
-                    'Invalid MQTT message',
-                );
-                return;
-            }
-
-            this.cachedMessage = result.output;
-        });
+        this.subscription = new MqttSubscription(
+            mqttConfig,
+            inverterDataSchema,
+            this.logger,
+        );
 
         void this.startPolling();
     }
 
     // oxlint-disable-next-line @typescript-eslint/require-await
     override async getInverterData(): Promise<InverterData> {
-        if (!this.cachedMessage) {
+        if (!this.subscription.latest) {
             throw new Error('No inverter data on MQTT');
         }
 
-        return { date: new Date(), ...this.cachedMessage };
+        return { date: new Date(), ...this.subscription.latest };
     }
 
     override onDestroy(): void {
-        this.client.end();
+        this.subscription.destroy();
     }
 
     // oxlint-disable-next-line @typescript-eslint/require-await

@@ -1,3 +1,4 @@
+import { inverterAvailability } from '../../helpers/inverterAvailability.js';
 import EventEmitter from 'events';
 import type { Logger } from 'pino';
 import { pinoLogger } from '../../helpers/logger.js';
@@ -84,14 +85,16 @@ export class InvertersPoller extends EventEmitter<{
     }
 
     private onData() {
+        const results = this.getInvertersDataCache;
+        const availability = inverterAvailability(
+            results,
+            results.length === this.inverterDataPollers.length,
+        );
         // we expect to have results (regardless of success or failure) for all inverters before processing the data
-        if (
-            this.getInvertersDataCache.length !==
-            this.inverterDataPollers.length
-        ) {
+        if (availability === 'waiting') {
             this.logger.debug(
                 {
-                    invertersDataCount: this.getInvertersDataCache.length,
+                    invertersDataCount: results.length,
                     invertersCount: this.inverterDataPollers.length,
                 },
                 'waiting for all inverters data',
@@ -102,7 +105,7 @@ export class InvertersPoller extends EventEmitter<{
 
         // discard non-success inverters data
         // if we can't get data, assume the inverter is offline/inaccessible and is not contributing to the site
-        const successInvertersData = this.getInvertersDataCache
+        const successInvertersData = results
             .filter((data) => data.success)
             .map((data) => data.value);
 
@@ -113,7 +116,11 @@ export class InvertersPoller extends EventEmitter<{
         this.derSampleCache = derSample;
 
         this.logger.trace(
-            { derSample, successInvertersCount: successInvertersData.length },
+            {
+                availability,
+                derSample,
+                successInvertersCount: successInvertersData.length,
+            },
             'generated DER sample',
         );
 
