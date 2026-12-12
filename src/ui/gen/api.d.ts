@@ -171,7 +171,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Get CSIP-AUS connection status and device certificate IDs */
+        /** @description Get CSIP-AUS polling and DER program diagnostics, plus current and fallback site limits. */
         get: operations["csipAusStatus"];
         put?: never;
         post?: never;
@@ -1806,11 +1806,6 @@ export interface components {
              */
             ID: number | null;
         };
-        CsipAusStatus: {
-            sfdi: string | null;
-            lfdi: string | null;
-            connected: boolean;
-        };
         DERControlBase: {
             /** Format: double */
             rampTms?: number;
@@ -1840,6 +1835,75 @@ export interface components {
                 /** Format: double */
                 value: number;
             };
+        };
+        DerProgramStatus: {
+            defaultDerControl?: {
+                /** Format: double */
+                setSoftGradW?: number;
+                /** Format: double */
+                setGradW?: number;
+                derControlBase: components["schemas"]["DERControlBase"];
+                description?: string;
+                mRID: string;
+            };
+            selectedDefault: boolean;
+            /** Format: double */
+            eventCount: number;
+            /** Format: double */
+            primacy: number;
+            fsaMRID: string;
+            description?: string;
+            mRID: string;
+        };
+        /** @enum {string} */
+        InverterControlTypes: "fixed" | "mqtt" | "csipAus" | "twoWayTariff" | "negativeFeedIn" | "batteryChargeBuffer";
+        LimitStatus: {
+            fallback: {
+                /** @enum {string} */
+                source: "defaultDerControl" | "fixedDefault" | "inverterDefault";
+                /** @description Value used when no event or other setpoint supplies a limit. Null means unbounded. */
+                value: (boolean | number) | null;
+            };
+            /** @description Limit selected across all setpoints before constructing the inverter configuration. */
+            current: {
+                source: components["schemas"]["InverterControlTypes"];
+                value: boolean | number;
+            } | null;
+        };
+        /** @description Construct a type with a set of properties K of type T */
+        "Record_SupportedControlTypes.LimitStatus_": {
+            opModImpLimW: components["schemas"]["LimitStatus"];
+            opModExpLimW: components["schemas"]["LimitStatus"];
+            opModGenLimW: components["schemas"]["LimitStatus"];
+            opModLoadLimW: components["schemas"]["LimitStatus"];
+            opModEnergize: components["schemas"]["LimitStatus"];
+            opModConnect: components["schemas"]["LimitStatus"];
+        };
+        CsipAusStatus: {
+            limits: components["schemas"]["Record_SupportedControlTypes.LimitStatus_"];
+            fixedDefault: {
+                /** Format: double */
+                importLimitWatts: number;
+                /** Format: double */
+                exportLimitWatts: number;
+            } | null;
+            programs: components["schemas"]["DerProgramStatus"][];
+            /** @enum {string|null} */
+            controlsDataSource: "cache" | "server" | null;
+            /** Format: date-time */
+            lastDerProgramPollErrorAt: string | null;
+            /** Format: date-time */
+            lastDerProgramPollAt: string | null;
+            /** Format: date-time */
+            lastDeviceCapabilityPollErrorAt: string | null;
+            /** Format: date-time */
+            lastDeviceCapabilityPollAt: string | null;
+            restoringDefault: boolean;
+            rediscoveryPending: boolean;
+            sfdi: string | null;
+            lfdi: string | null;
+            connected: boolean;
+            enabled: boolean;
         };
         /** @enum {number} */
         ResponseRequiredType: 1 | 2 | 4;
@@ -2045,8 +2109,6 @@ export interface components {
             /** Format: date-time */
             date: string;
         };
-        /** @enum {string} */
-        InverterControlTypes: "fixed" | "mqtt" | "csipAus" | "twoWayTariff" | "negativeFeedIn" | "batteryChargeBuffer";
         InverterControlLimit: {
             /** Format: double */
             opModLoadLimW?: number;

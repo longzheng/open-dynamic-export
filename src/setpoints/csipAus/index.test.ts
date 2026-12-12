@@ -113,14 +113,19 @@ it('coalesces forbidden responses and cancels the next rediscovery on shutdown',
         get.mock.calls.filter(([href]) => href === '/dcap').length;
     await vi.advanceTimersByTimeAsync(0);
     expect(setpoint.getStatus().connected).toBe(true);
+    expect(setpoint.getDiagnostics().lastDeviceCapabilityPollAt).toEqual(
+        new Date(),
+    );
     forbidden();
     forbidden();
+    expect(setpoint.getDiagnostics().rediscoveryPending).toBe(true);
     await vi.advanceTimersByTimeAsync(4_999);
     expect(discoveryCount()).toBe(1);
     expect(setpoint.getStatus().connected).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
     expect(discoveryCount()).toBe(2);
     expect(setpoint.getStatus().connected).toBe(false);
+    expect(setpoint.getDiagnostics().rediscoveryPending).toBe(false);
     forbidden();
     setpoint.destroy();
     setpoint.destroy();
@@ -192,7 +197,21 @@ it('waits for a saved default before dispatch and never replays cached events', 
                             generateMockFunctionSetAssignments({}),
                         derProgramList: [
                             {
-                                program: generateMockDERProgram({}),
+                                program: {
+                                    ...generateMockDERProgram({ primacy: 2 }),
+                                    mRID: 'competing',
+                                },
+                                defaultDerControl: {
+                                    mRID: 'competing-default',
+                                    subscribable: false,
+                                    derControlBase: { opModConnect: false },
+                                },
+                            },
+                            {
+                                program: {
+                                    ...generateMockDERProgram({ primacy: 1 }),
+                                    mRID: 'preferred',
+                                },
                                 defaultDerControl: {
                                     mRID: 'default',
                                     subscribable: false,
@@ -232,6 +251,25 @@ it('waits for a saved default before dispatch and never replays cached events', 
             }),
         );
         expect(csipAus.getSetGradW()).toBe(27);
+        expect(csipAus.getDiagnostics()).toMatchObject({
+            controlsDataSource: 'cache',
+            lastDerProgramPollAt: null,
+            restoringDefault: false,
+            programs: [
+                {
+                    mRID: 'preferred',
+                    primacy: 1,
+                    selectedDefault: true,
+                    eventCount: 0,
+                },
+                {
+                    mRID: 'competing',
+                    primacy: 2,
+                    selectedDefault: false,
+                    eventCount: 0,
+                },
+            ],
+        });
         expect(csipAus.getControlSchedules().opModExpLimW).toEqual([]);
         expect(post).not.toHaveBeenCalled();
     } finally {
