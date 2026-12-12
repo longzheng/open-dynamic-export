@@ -35,7 +35,9 @@ export class DerControlsHelper extends EventEmitter<{
 }> {
     private logger: Logger;
     private derControlResponseHelper: DerControlResponseHelper;
-    private fallbackControl: FallbackControl = { type: 'none' };
+    private fallbackControl: ReturnType<typeof getDefaultDerControl> = {
+        type: 'none',
+    };
     private cachedControlsData: MergedControlsData[] = [];
 
     constructor({ client }: { client: SEP2Client }) {
@@ -50,6 +52,12 @@ export class DerControlsHelper extends EventEmitter<{
     updateFsaData(fsaData: FunctionSetAssignmentsListData) {
         this.fallbackControl = getDefaultDerControl(fsaData);
         this.updateEvents(fsaData);
+    }
+
+    get selectedDefaultControl() {
+        return this.fallbackControl.type === 'default'
+            ? this.fallbackControl.data
+            : undefined;
     }
 
     // A live event for one assignment must not clear another assignment's
@@ -158,9 +166,7 @@ export class DerControlsHelper extends EventEmitter<{
     }
 }
 
-function getDefaultDerControl(
-    fsaData: FunctionSetAssignmentsListData,
-): FallbackControl {
+function getDefaultDerControl(fsaData: FunctionSetAssignmentsListData) {
     const mergedDefaultControlsData = mapMergedDefaultControlsData({
         fsaData,
     });
@@ -171,10 +177,10 @@ function getDefaultDerControl(
     const firstDefaultDerControl = sortedDefaultDerControl.at(0);
 
     if (!firstDefaultDerControl) {
-        return { type: 'none' };
+        return { type: 'none' } as const;
     }
 
-    return { type: 'default', data: firstDefaultDerControl };
+    return { type: 'default', data: firstDefaultDerControl } as const;
 }
 
 function mapMergedControlsData({

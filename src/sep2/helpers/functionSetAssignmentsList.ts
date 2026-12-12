@@ -61,6 +61,7 @@ type Assignment = {
 
 export class FunctionSetAssignmentsListHelper extends EventEmitter<{
     data: [FunctionSetAssignmentsListData];
+    derProgramPoll: [result: 'success' | 'error'];
     // Fresh events may arrive while another program's default is unresolved.
     events: [FunctionSetAssignmentsListData];
 }> {
@@ -95,6 +96,12 @@ export class FunctionSetAssignmentsListHelper extends EventEmitter<{
 
     get restoringDefault() {
         return this.source === 'restoring';
+    }
+
+    get defaultDataSource() {
+        if (this.source === 'cached') return 'cache';
+        if (this.source === 'live') return 'server';
+        return null;
     }
 
     private async restore() {
@@ -163,8 +170,10 @@ export class FunctionSetAssignmentsListHelper extends EventEmitter<{
             assignment.helper
                 .on('data', (programs) => {
                     assignment.derProgramList = programs;
+                    this.emit('derProgramPoll', 'success');
                     this.publish(assignment);
                 })
+                .on('pollError', () => this.emit('derProgramPoll', 'error'))
                 .updateHref(link);
         }
 

@@ -4,7 +4,7 @@ import type { ChartDataset, ChartOptions, TooltipItem } from 'chart.js';
 import Chart from 'chart.js/auto';
 import 'chartjs-adapter-date-fns';
 import type { AnnotationPluginOptions } from 'chartjs-plugin-annotation';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import annotationPlugin from 'chartjs-plugin-annotation';
 import type { components } from '../gen/api';
 
@@ -31,6 +31,7 @@ function getAnnotations(): AnnotationPluginOptions {
 export type PowerLimitChartProps = {
     title: string;
     message?: string;
+    summary?: ReactNode;
     limitData: {
         control: string;
         _value: number;
@@ -53,6 +54,7 @@ export type PowerLimitChartProps = {
 export function PowerLimitChart({
     title,
     message,
+    summary,
     limitData,
     scheduleData,
     scheduleKey,
@@ -392,8 +394,9 @@ export function PowerLimitChart({
 
     return (
         <Card>
-            <CardHeader className="border-b border-gray-700/40">
-                <h1 className="text-xl font-semibold text-gray-100">{title}</h1>
+            <CardHeader className="flex flex-wrap justify-between gap-2 border-b border-gray-700/40">
+                <h2 className="text-xl font-semibold text-gray-100">{title}</h2>
+                {summary}
             </CardHeader>
             <CardBody className="p-6">
                 <p role="status" className="text-sm text-gray-300">
