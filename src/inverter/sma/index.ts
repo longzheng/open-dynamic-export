@@ -198,7 +198,7 @@ export function generateInverterDataStatus({
               (inverterW > 0
                   ? ConnectStatusValue.Operating
                   : (0 as ConnectStatusValue))
-            : (0 as ConnectStatusValue),
+            : 0,
     };
 }
 

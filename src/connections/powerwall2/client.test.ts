@@ -39,7 +39,7 @@ describe('Powerwall2Client', () => {
     const mockServer = setupServer(...mockRestHandlers);
 
     // Start server before all tests
-    beforeAll(() => mockServer.listen({ onUnhandledRequest: 'error' }));
+    beforeAll(() => mockServer.listen({ onUnhandledFrame: 'error' }));
 
     let power2Client: Powerwall2Client;
 

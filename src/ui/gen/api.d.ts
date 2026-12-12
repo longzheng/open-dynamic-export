@@ -1974,6 +1974,7 @@ export interface components {
             name: string;
             message: string;
             stack?: string;
+            cause?: unknown;
         };
         Result_InverterData_: {
             value: components["schemas"]["InverterData"];
@@ -2323,15 +2324,21 @@ export interface operations {
                                 Hz: number;
                                 /** Format: double */
                                 W: number;
+                                /** @default null */
                                 PhVphC: unknown;
+                                /** @default null */
                                 PhVphB: unknown;
                                 /** Format: double */
                                 PhVphA: number;
+                                /** @default null */
                                 PPVphCA: unknown;
+                                /** @default null */
                                 PPVphBC: unknown;
                                 /** Format: double */
                                 PPVphAB: number;
+                                /** @default null */
                                 AphC: unknown;
+                                /** @default null */
                                 AphB: unknown;
                                 /** Format: double */
                                 AphA: number;
@@ -2358,16 +2365,19 @@ export interface operations {
                                 Hz: number;
                                 /** Format: double */
                                 W: number;
+                                /** @default null */
                                 PhVphC: unknown;
                                 /** Format: double */
                                 PhVphB: number;
                                 /** Format: double */
                                 PhVphA: number;
+                                /** @default null */
                                 PPVphCA: unknown;
                                 /** Format: double */
                                 PPVphBC: number;
                                 /** Format: double */
                                 PPVphAB: number;
+                                /** @default null */
                                 AphC: unknown;
                                 /** Format: double */
                                 AphB: number;
@@ -2422,50 +2432,177 @@ export interface operations {
                         }[];
                         invertersData: {
                             mppt: {
-                                /** Format: double */
+                                /**
+                                 * Format: double
+                                 * @description TmsPer
+                                 *
+                                 *     Timestamp Period
+                                 */
                                 TmsPer: number;
-                                /** Format: double */
+                                /**
+                                 * Format: double
+                                 * @description N
+                                 *
+                                 *     Number of Modules
+                                 */
                                 N: number;
+                                /**
+                                 * @description Evt
+                                 *
+                                 *     Global Events
+                                 */
                                 Evt: components["schemas"]["MpptEvt"];
-                                /** Format: double */
+                                /**
+                                 * Format: double
+                                 * @description DCWH_SF
+                                 *
+                                 *     Energy Scale Factor
+                                 */
                                 DCWH_SF: number;
-                                /** Format: double */
+                                /**
+                                 * Format: double
+                                 * @description DCW_SF
+                                 *
+                                 *     Power Scale Factor
+                                 */
                                 DCW_SF: number;
-                                /** Format: double */
+                                /**
+                                 * Format: double
+                                 * @description DCV_SF
+                                 *
+                                 *     Voltage Scale Factor
+                                 */
                                 DCV_SF: number;
-                                /** Format: double */
+                                /**
+                                 * Format: double
+                                 * @description DCA_SF
+                                 *
+                                 *     Current Scale Factor
+                                 */
                                 DCA_SF: number;
-                                /** Format: double */
+                                /**
+                                 * Format: double
+                                 * @description Model Length
+                                 *
+                                 *     Model length
+                                 */
                                 L: number;
-                                /** @enum {number} */
+                                /**
+                                 * @description Model ID
+                                 *
+                                 *     Model identifier
+                                 * @enum {number}
+                                 */
                                 ID: 160;
+                                /** @default [] */
                                 modules: components["schemas"]["MpptModuleModel"][];
                             };
+                            /** @default {} */
                             status: {
-                                /** Format: double */
+                                /**
+                                 * Format: double
+                                 * @description Ris_SF
+                                 *
+                                 *     Scale factor for isolation resistance.
+                                 */
                                 Ris_SF: number;
-                                /** Format: double */
+                                /**
+                                 * Format: double
+                                 * @description Ris
+                                 *
+                                 *     Isolation resistance.
+                                 */
                                 Ris: number;
+                                /**
+                                 * @description RtSt
+                                 *
+                                 *     Bit Mask indicating active ride-through status.
+                                 */
                                 RtSt: components["schemas"]["RtSt"];
-                                /** Format: double */
+                                /**
+                                 * Format: double
+                                 * @description Tms
+                                 *
+                                 *     Seconds since 01-01-2000 00:00 UTC.
+                                 */
                                 Tms: number;
+                                /**
+                                 * @description TmSrc
+                                 *
+                                 *     Source of time synchronization.
+                                 */
                                 TmSrc: string;
+                                /**
+                                 * @description StActCtl
+                                 *
+                                 *     Bit Mask indicating which inverter controls are currently active.
+                                 */
                                 StActCtl: components["schemas"]["StActCtl"];
+                                /**
+                                 * @description StSetLimMsk
+                                 *
+                                 *     Bit Mask indicating setpoint limit(s) reached.
+                                 */
                                 StSetLimMsk: components["schemas"]["StSetLimMsk"];
-                                /** Format: double */
+                                /**
+                                 * Format: double
+                                 * @description WAval_SF
+                                 *
+                                 *     Scale factor for available Watts.
+                                 */
                                 WAval_SF: number;
-                                /** Format: double */
+                                /**
+                                 * Format: double
+                                 * @description WAval
+                                 *
+                                 *     Amount of Watts available.
+                                 */
                                 WAval: number;
-                                /** Format: double */
+                                /**
+                                 * Format: double
+                                 * @description VArAval_SF
+                                 *
+                                 *     Scale factor for available VARs.
+                                 */
                                 VArAval_SF: number;
-                                /** Format: double */
+                                /**
+                                 * Format: double
+                                 * @description VArAval
+                                 *
+                                 *     Amount of VARs available without impacting watts output.
+                                 */
                                 VArAval: number;
+                                /**
+                                 * @description ECPConn
+                                 *
+                                 *     ECP connection status: disconnected=0 connected=1.
+                                 */
                                 ECPConn: components["schemas"]["ECPConn"];
+                                /**
+                                 * @description StorConn
+                                 *
+                                 *     Storage inverter present/available status. Enumerated value.
+                                 */
                                 StorConn: components["schemas"]["StorConn"];
+                                /**
+                                 * @description PVConn
+                                 *
+                                 *     PV inverter present/available status. Enumerated value.
+                                 */
                                 PVConn: components["schemas"]["PVConn"];
-                                /** Format: double */
+                                /**
+                                 * Format: double
+                                 * @description Model Length
+                                 *
+                                 *     Model length
+                                 */
                                 L: number;
-                                /** @enum {number} */
+                                /**
+                                 * @description Model ID
+                                 *
+                                 *     Model identifier
+                                 * @enum {number}
+                                 */
                                 ID: 122;
                                 ActVArhQ4: string;
                                 ActVArhQ3: string;
@@ -2478,27 +2615,36 @@ export interface operations {
                             nameplate: components["schemas"]["NameplateModel"];
                             inverter: components["schemas"]["InverterModel"];
                         }[];
+                        /** @default {} */
                         meterMetrics: {
                             meter: {
+                                /** @default null */
                                 PFphC: unknown;
+                                /** @default null */
                                 PFphB: unknown;
                                 /** Format: double */
                                 PFphA: number;
                                 /** Format: double */
                                 PF: number;
+                                /** @default null */
                                 VARphC: unknown;
+                                /** @default null */
                                 VARphB: unknown;
                                 /** Format: double */
                                 VARphA: number;
                                 /** Format: double */
                                 VAR: number;
+                                /** @default null */
                                 VAphC: unknown;
+                                /** @default null */
                                 VAphB: unknown;
                                 /** Format: double */
                                 VAphA: number;
                                 /** Format: double */
                                 VA: number;
+                                /** @default null */
                                 WphC: unknown;
+                                /** @default null */
                                 WphB: unknown;
                                 /** Format: double */
                                 WphA: number;
@@ -2506,19 +2652,25 @@ export interface operations {
                                 W: number;
                                 /** Format: double */
                                 Hz: number;
+                                /** @default null */
                                 PPVphCA: unknown;
+                                /** @default null */
                                 PPVphBC: unknown;
                                 /** Format: double */
                                 PPVphAB: number;
                                 /** Format: double */
                                 PPV: number;
+                                /** @default null */
                                 PhVphC: unknown;
+                                /** @default null */
                                 PhVphB: unknown;
                                 /** Format: double */
                                 PhVphA: number;
                                 /** Format: double */
                                 PhV: number;
+                                /** @default null */
                                 AphC: unknown;
+                                /** @default null */
                                 AphB: unknown;
                                 /** Format: double */
                                 AphA: number;
@@ -2527,6 +2679,7 @@ export interface operations {
                                 /** @enum {string} */
                                 phases: "singlePhase";
                             } | {
+                                /** @default null */
                                 PFphC: unknown;
                                 /** Format: double */
                                 PFphB: number;
@@ -2534,6 +2687,7 @@ export interface operations {
                                 PFphA: number;
                                 /** Format: double */
                                 PF: number;
+                                /** @default null */
                                 VARphC: unknown;
                                 /** Format: double */
                                 VARphB: number;
@@ -2541,6 +2695,7 @@ export interface operations {
                                 VARphA: number;
                                 /** Format: double */
                                 VAR: number;
+                                /** @default null */
                                 VAphC: unknown;
                                 /** Format: double */
                                 VAphB: number;
@@ -2548,6 +2703,7 @@ export interface operations {
                                 VAphA: number;
                                 /** Format: double */
                                 VA: number;
+                                /** @default null */
                                 WphC: unknown;
                                 /** Format: double */
                                 WphB: number;
@@ -2557,12 +2713,15 @@ export interface operations {
                                 W: number;
                                 /** Format: double */
                                 Hz: number;
+                                /** @default null */
                                 PPVphCA: unknown;
+                                /** @default null */
                                 PPVphBC: unknown;
                                 /** Format: double */
                                 PPVphAB: number;
                                 /** Format: double */
                                 PPV: number;
+                                /** @default null */
                                 PhVphC: unknown;
                                 /** Format: double */
                                 PhVphB: number;
@@ -2570,6 +2729,7 @@ export interface operations {
                                 PhVphA: number;
                                 /** Format: double */
                                 PhV: number;
+                                /** @default null */
                                 AphC: unknown;
                                 /** Format: double */
                                 AphB: number;
@@ -2642,6 +2802,7 @@ export interface operations {
                                 phases: "threePhase";
                             };
                         };
+                        /** @default {} */
                         metersData: {
                             meter: components["schemas"]["MeterModel"];
                             common: components["schemas"]["CommonModel"];
