@@ -61,3 +61,11 @@ As a direct gateway client, the client requires a device certificate and manufac
 The client has been listed as a [compliant provider for Energex/Ergon Energy](https://www.energex.com.au/__data/assets/pdf_file/0005/1097744/Dynamic-Connections-Compliant-Providers.pdf).
 
 A free device certificate for Energex/Ergon Energy (Queensland) can be obtained by contacting support@opendynamicexport.com
+
+## Telemetry during outages
+
+The gateway saves completed site and DER meter readings in separate `cache_mirrorReadings_*.json` files under `CONFIG_DIR` before posting them. Keep this directory writable and persistent across restarts. If a write fails, the gateway logs a warning and continues with the in-memory queue.
+
+Each queue holds up to 1,000 individual readings. One reporting interval can produce several readings. When full, the queue drops the oldest readings first. At each reporting tick the gateway retries the oldest pending reading first, using its original measurement period. This follows the [CSIP-AUS v1.2 Explainer, section 8.3](https://bsgip.com/wp-content/uploads/2025/05/CSIP-AUS-v1.2-explainer-May-2025-release.pdf#page=37).
+
+A restart restores readings for the same utility host, NMI, device and usage point. A shutdown during a batch can cause some accepted readings to be sent again. Raw samples from an unfinished interval remain in memory.
