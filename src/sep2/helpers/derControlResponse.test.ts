@@ -61,6 +61,7 @@ it('writes before POST, restores the same payload and deadline, and clears ackno
     other.destroy();
 
     const restarted = new DerControlResponseHelper(client);
+    restarted.setRegistered(true);
     await restarted.respondDerControl(received);
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0]?.slice(0, 2)).toEqual([href, xml]);
@@ -103,6 +104,7 @@ it('prunes expired starts and keeps concurrent status changes distinct', async (
     );
     post.mockClear().mockResolvedValue({} as never);
     const restarted = new DerControlResponseHelper(client);
+    restarted.setRegistered(true);
     await restarted.ready;
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0]?.[1]).toContain('<status>1</status>');
@@ -122,6 +124,7 @@ it('recovers from corrupt JSON and keeps exhausted responses terminal across pol
     await helper.respondDerControl(received);
     helper.destroy();
     const restarted = new DerControlResponseHelper(client);
+    restarted.setRegistered(true);
     await restarted.respondDerControl(received);
     expect(post).toHaveBeenCalledTimes(1);
     restarted.destroy();
@@ -161,6 +164,7 @@ it.each([true, false])(
         });
         first.destroy();
         const restarted = new DerControlResponseHelper(client);
+        restarted.setRegistered(true);
         await Promise.all([sending, restarted.ready]);
         expect(post).toHaveBeenCalledTimes(1);
         expect(post.mock.calls[0]?.[1]).toContain('<status>3</status>');
@@ -203,6 +207,7 @@ it('honours a 429 Retry-After across a coordinator restart', async () => {
         first.destroy();
         await sending;
         restarted = new DerControlResponseHelper(live);
+        restarted.setRegistered(true);
         await restarted.ready;
         await vi.advanceTimersByTimeAsync(119_000);
         expect(attempts).toHaveLength(1);
@@ -238,6 +243,7 @@ it('rejects invalid addresses before saving and salvages valid entries from a mi
     const saved = await readFile(path, 'utf8');
     await writeFile(path, saved.replace('"/other"', '"relative"'));
     const restarted = new DerControlResponseHelper(client);
+    restarted.setRegistered(true);
     await restarted.ready;
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0]?.[0]).toBe(received.replyToHref);
@@ -277,6 +283,7 @@ it('waits for a different reply address after a 403 and resumes all affected sta
         });
         first.destroy();
         restarted = new DerControlResponseHelper(live);
+        restarted.setRegistered(true);
         await restarted.respondDerControl(received);
         expect(requests).toHaveLength(2);
         await vi.advanceTimersByTimeAsync(10_000);
@@ -309,5 +316,29 @@ it('waits for a different reply address after a 403 and resumes all affected sta
         restarted?.destroy();
         vi.useRealTimers();
         server.close();
+    }
+});
+
+it('deduplicates during discovery and drops responses that expire before registration', async () => {
+    vi.useFakeTimers();
+    const first = new DerControlResponseHelper(client);
+    const sending = first.respondDerControl(received);
+    first.destroy();
+    await sending;
+    const restarted = new DerControlResponseHelper(client);
+    try {
+        await restarted.ready;
+        await restarted.respondDerControl(received);
+        expect(post).not.toHaveBeenCalled();
+        await restarted.respondDerControl({ ...received, mRID: 'live' });
+        expect(post).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(300_000);
+        restarted.setRegistered(true);
+        await restarted.respondDerControl(received);
+        expect(post).toHaveBeenCalledTimes(1);
+        expect(await readFile(path, 'utf8')).toContain('"pending":[]');
+    } finally {
+        restarted.destroy();
+        vi.useRealTimers();
     }
 });

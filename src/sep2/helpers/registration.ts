@@ -8,7 +8,7 @@ import { ResourceLink } from './resourceLink.js';
 import { PollableResource } from './pollableResource.js';
 
 export class RegistrationHelper extends EventEmitter<{
-    data: [Registration];
+    data: [Registration, href: string];
 }> {
     private client: SEP2Client;
     private readonly link = new ResourceLink<RegistrationPollableResource>();
@@ -26,7 +26,7 @@ export class RegistrationHelper extends EventEmitter<{
                 url: href,
                 defaultPollRateSeconds: defaultPollPushRates.endDeviceListPoll,
             }).on('data', (data) => {
-                this.emit('data', data);
+                this.emit('data', data, href);
             }),
         );
 

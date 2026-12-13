@@ -378,3 +378,139 @@ it.each([
         }
     },
 );
+
+function mockResponseCache(lfdi: string, retryAfterMs = 0) {
+    const now = Date.now();
+    readCache.mockImplementation(async (path: string) => {
+        const scope = /cache_derControlResponses_(\w+)\.json$/.exec(path)?.[1];
+        if (!scope) return null;
+        return JSON.stringify({
+            scope,
+            finished: [],
+            pending: [
+                {
+                    response: {
+                        subject: 'old-control',
+                        status: 3,
+                        createdDateTime: new Date(now - 1000),
+                        endDeviceLFDI: lfdi,
+                    },
+                    replyToHref: '/cached-response',
+                    until: new Date(now + 60_000),
+                    nextAttempt: new Date(now + retryAfterMs),
+                },
+            ],
+        });
+    });
+}
+
+it('waits for registration before replay and pauses delayed replay through 403 rediscovery', async () => {
+    vi.useFakeTimers();
+    const registrations = [
+        Promise.withResolvers<unknown>(),
+        Promise.withResolvers<unknown>(),
+    ];
+    let registrationReads = 0;
+    const get = vi
+        .spyOn(SEP2Client.prototype, 'get')
+        .mockImplementation(function (this: SEP2Client, href) {
+            if (href === '/dcap')
+                return parseStringPromise(getMockFile('getDcap.xml'));
+            if (href === '/api/v2/edev') {
+                return parseStringPromise(`
+                    <EndDeviceList href="/api/v2/edev" all="1" results="1">
+                        <EndDevice href="/device">
+                            <lFDI>${this.lfdi.toLowerCase()}</lFDI>
+                            <sFDI>${this.sfdi}</sFDI>
+                            <changedTime>1700000000</changedTime>
+                            <enabled>true</enabled>
+                            <RegistrationLink href="/registration"/>
+                        </EndDevice>
+                    </EndDeviceList>`);
+            }
+            if (href === '/registration')
+                return registrations[registrationReads++]!.promise;
+            return new Promise(() => {});
+        });
+    const post = vi
+        .spyOn(SEP2Client.prototype, 'post')
+        .mockResolvedValue({} as never);
+    const setpoint = new CsipAusSetpoint({
+        csipAusConfig: { host: 'https://example.com', dcapUri: '/dcap' },
+    });
+    const client = get.mock.contexts[0] as SEP2Client;
+    mockResponseCache(client.lfdi, 10_000);
+    try {
+        const registration = (await parseStringPromise(
+            getMockFile('getEdev__EQLDEV3_rg.xml'),
+        )) as unknown;
+        await vi.advanceTimersByTimeAsync(0);
+        expect(registrationReads).toBe(1);
+        expect(post).not.toHaveBeenCalled();
+        registrations[0]!.resolve(registration);
+        await vi.advanceTimersByTimeAsync(1000);
+        client.emit('forbiddenError', { options: { method: 'GET' } } as never);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(registrationReads).toBe(2);
+        expect(post).not.toHaveBeenCalled();
+        registrations[1]!.resolve(registration);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(post).toHaveBeenCalledTimes(1);
+        expect(post.mock.calls[0]?.[0]).toBe('/cached-response');
+    } finally {
+        setpoint.destroy();
+    }
+});
+
+it('waits for in-band creation and the connection point PUT when the server omits RegistrationLink', async () => {
+    vi.useFakeTimers();
+    const connectionPoint =
+        Promise.withResolvers<Awaited<ReturnType<SEP2Client['put']>>>();
+    const get = vi
+        .spyOn(SEP2Client.prototype, 'get')
+        .mockImplementation(function (this: SEP2Client, href) {
+            if (href === '/dcap')
+                return parseStringPromise(getMockFile('getDcap.xml'));
+            if (href === '/api/v2/edev')
+                return parseStringPromise(
+                    '<EndDeviceList href="/api/v2/edev" all="0" results="0"/>',
+                );
+            if (href === '/created') {
+                return parseStringPromise(`
+                    <EndDevice href="/created">
+                        <sFDI>${this.sfdi}</sFDI>
+                        <changedTime>1700000000</changedTime>
+                        <enabled>true</enabled>
+                        <csipaus:ConnectionPointLink href="/connection"/>
+                    </EndDevice>`);
+            }
+            return new Promise(() => {});
+        });
+    const post = vi
+        .spyOn(SEP2Client.prototype, 'post')
+        .mockResolvedValue({ headers: { location: '/created' } } as never);
+    const put = vi
+        .spyOn(SEP2Client.prototype, 'put')
+        .mockReturnValue(connectionPoint.promise);
+    const setpoint = new CsipAusSetpoint({
+        csipAusConfig: {
+            host: 'https://example.com',
+            dcapUri: '/dcap',
+            nmi: '1234567890',
+        },
+    });
+    mockResponseCache((get.mock.contexts[0] as SEP2Client).lfdi);
+    try {
+        await vi.advanceTimersByTimeAsync(0);
+        expect(put).toHaveBeenCalledTimes(1);
+        expect(post.mock.calls.map(([href]) => href)).toEqual(['/api/v2/edev']);
+        connectionPoint.resolve({} as never);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(post.mock.calls.map(([href]) => href)).toEqual([
+            '/api/v2/edev',
+            '/cached-response',
+        ]);
+    } finally {
+        setpoint.destroy();
+    }
+});

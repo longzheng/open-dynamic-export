@@ -57,6 +57,10 @@ export class DerControlResponseHelper {
     private readonly finished = new CappedArrayStack<string>({
         limit: historyLimit,
     });
+    // Read the snapshot immediately for deduplication, but hold replay until
+    // registration succeeds. Fresh responses keep their normal delivery path.
+    private readonly replay = new Set<string>();
+    private registered = false;
     private readonly timers = new Map<string, NodeJS.Timeout>();
     private readonly controller = new AbortController();
     private readonly scope: string;
@@ -78,6 +82,16 @@ export class DerControlResponseHelper {
 
     private stopped() {
         return this.controller.signal.aborted;
+    }
+
+    setRegistered(registered: boolean) {
+        if (this.stopped() || this.registered === registered) return;
+        this.registered = registered;
+        if (!registered) return;
+        for (const key of this.replay) {
+            const item = this.pending.get(key);
+            if (item && !this.timers.has(key)) void this.send(key, item);
+        }
     }
 
     destroy() {
@@ -117,7 +131,10 @@ export class DerControlResponseHelper {
             this.pending.set(key, item);
         }
         if (saved.pending.length !== this.pending.size) await this.save();
-        for (const [key, item] of this.pending) void this.send(key, item);
+        for (const [key, item] of this.pending) {
+            this.replay.add(key);
+            void this.send(key, item);
+        }
     }
 
     private async save() {
@@ -220,6 +237,7 @@ export class DerControlResponseHelper {
     private async send(key: string, item: Pending): Promise<void> {
         const { signal } = this.controller;
         if (this.stopped()) return;
+        if (this.replay.has(key) && !this.registered) return;
         const { response, replyToHref, until } = item;
         // After a 403, wait for a new reply address or the original deadline.
         const wakeAt = item.awaitingReplyTo ? until : item.nextAttempt;
@@ -235,6 +253,7 @@ export class DerControlResponseHelper {
             this.timers.set(key, timer);
             return;
         }
+        const replaying = this.replay.delete(key);
         try {
             if (!item.awaitingReplyTo && Date.now() < until.getTime()) {
                 const xml = objectToXml(generateDerControlResponse(response));
@@ -264,6 +283,7 @@ export class DerControlResponseHelper {
                     item.awaitingReplyTo = item.replyToHref === replyToHref;
                     await this.save();
                 });
+                if (replaying) this.replay.add(key);
                 return this.send(key, item);
             }
             logger.error(
