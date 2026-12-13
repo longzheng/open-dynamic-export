@@ -7,7 +7,6 @@ This project aims to implement dynamic export control/solar curtailment of inver
 - dynamic connection requirements (CSIP-AUS/SEP2/IEEE 2030.5) of various Australian energy distributors (DNSPs)
     - certified by SA Power Networks (1/10/2024)
 - fixed/zero export limitations (e.g. 1.5kW export limit)
-- two-way tariffs (e.g.time based) export limitation
 - negative feed-in (e.g. Amber) export limitation
 
 ## Documentation
@@ -19,7 +18,6 @@ This project aims to implement dynamic export control/solar curtailment of inver
 - [x] Limits control
     - [x] Fixed limits
     - [x] Dynamic negative feed-in
-    - [x] Two-way tariffs
     - [x] CSIP-AUS
 - [x] Inverter integration
     - [x] SunSpec Modbus TCP

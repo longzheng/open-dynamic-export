@@ -46,7 +46,7 @@ export type ModbusSchema = v.InferOutput<typeof modbusSchema>;
 
 export const configSchema = v.object({
     setpoints: v.pipe(
-        v.object({
+        v.strictObject({
             csipAus: v.pipe(
                 v.optional(
                     v.object({
@@ -146,19 +146,6 @@ export const configSchema = v.object({
                     ]),
                 ),
                 v.description('If defined, limit by negative feed-in'),
-            ),
-            twoWayTariff: v.pipe(
-                v.optional(
-                    v.union([
-                        v.object({
-                            type: v.literal('ausgridEA029'),
-                        }),
-                        v.object({
-                            type: v.literal('sapnRELE2W'),
-                        }),
-                    ]),
-                ),
-                v.description('If defined, limit by two-way tariff'),
             ),
             mqtt: v.pipe(
                 v.optional(

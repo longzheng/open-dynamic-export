@@ -39,7 +39,6 @@ export type InverterControlTypes =
     | 'fixed'
     | 'mqtt'
     | 'csipAus'
-    | 'twoWayTariff'
     | 'negativeFeedIn'
     | 'batteryChargeBuffer';
 

@@ -21,7 +21,8 @@ export function getConfig() {
     const result = v.safeParse(configSchema, JSON.parse(configJson));
 
     if (!result.success) {
-        throw new Error(`config.json is not valid`);
+        const path = v.getDotPath(result.issues[0]);
+        throw new Error(`config.json is not valid${path ? ` at ${path}` : ''}`);
     }
 
     return result.output;

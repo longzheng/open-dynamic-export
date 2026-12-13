@@ -105,33 +105,6 @@
           ],
           "description": "If defined, limit by negative feed-in"
         },
-        "twoWayTariff": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "type": {
-                  "const": "ausgridEA029"
-                }
-              },
-              "required": [
-                "type"
-              ]
-            },
-            {
-              "type": "object",
-              "properties": {
-                "type": {
-                  "const": "sapnRELE2W"
-                }
-              },
-              "required": [
-                "type"
-              ]
-            }
-          ],
-          "description": "If defined, limit by two-way tariff"
-        },
         "mqtt": {
           "type": "object",
           "properties": {
@@ -160,6 +133,7 @@
         }
       },
       "required": [],
+      "additionalProperties": false,
       "description": "Setpoints configuration"
     },
     "inverters": {

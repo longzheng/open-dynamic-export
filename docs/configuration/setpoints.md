@@ -4,6 +4,8 @@ One or more setpoints can be configured to set the operating envelope of the sit
 
 All setpoints are restrictive, that is a combination of multiple setpoints will evaluate all setpoints and enforce the most prohibitive value of each control type at any one time.
 
+The supported keys under `setpoints` are `fixed`, `csipAus`, `mqtt` and `negativeFeedIn`. Unknown keys here prevent startup so a limit cannot be silently dropped.
+
 [[toc]]
 
 ## Control modes
@@ -134,36 +136,6 @@ For Amber Electric:
             "type": "amber", // (string) required: the source of the negative feed-in data
             "apiKey": "asdf", // (string) required: the Amber API key
             "siteId": "12345" // (string) optional: the Amber site ID. If not supplied, it will automatically select the first site in the account (will error if there are multiple sites)
-        }
-    }
-    ...
-}
-```
-
-## Two-way tariffs
-
-To set a zero export limit setpoint based on two-way tariffs, add the following property to `config.json`
-
-For [Ausgrid solar tariff](https://www.ausgrid.com.au/Connections/Solar-and-batteries/Solar-tariffs) EA029:
-
-```jsonc
-{
-    "setpoints": {
-        "twoWayTariff": {
-            "type": "ausgridEA029"
-        }
-    }
-    ...
-}
-```
-
-For [SAPN RELE2W](https://www.sapowernetworks.com.au/public/download.jsp?id=328119) tariff:
-
-```jsonc
-{
-    "setpoints": {
-        "twoWayTariff": {
-            "type": "sapnRELE2W"
         }
     }
     ...

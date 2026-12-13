@@ -44,7 +44,7 @@ The active limits MQTT topic will contain a JSON message that meets the followin
     //   - an object { value: <boolean|number>, source: <InverterControlTypes> }
     //
     // InverterControlTypes:
-    //   "fixed" | "mqtt" | "csipAus" | "twoWayTariff" | "negativeFeedIn" | "batteryChargeBuffer"
+    //   "fixed" | "mqtt" | "csipAus" | "negativeFeedIn" | "batteryChargeBuffer"
 
     // Energize / enable inverter operation.
     "opModEnergize": {
@@ -61,7 +61,7 @@ The active limits MQTT topic will contain a JSON message that meets the followin
     // Generation limit in watts (W).
     "opModGenLimW": {
         "value": 5000,
-        "source": "twoWayTariff",
+        "source": "fixed",
     },
 
     // Export limit in watts (W).
