@@ -217,7 +217,7 @@
                   "pollingIntervalMs": {
                     "type": "number",
                     "default": 200,
-                    "description": "The minimum number of seconds between polling, subject to the latency of the polling loop."
+                    "description": "The minimum number of milliseconds between polling, subject to the latency of the polling loop."
                   }
                 },
                 "required": [
@@ -308,7 +308,7 @@
                   "pollingIntervalMs": {
                     "type": "number",
                     "default": 200,
-                    "description": "The minimum number of seconds between polling, subject to the latency of the polling loop."
+                    "description": "The minimum number of milliseconds between polling, subject to the latency of the polling loop."
                   }
                 },
                 "required": [
@@ -343,7 +343,7 @@
               "pollingIntervalMs": {
                 "type": "number",
                 "default": 200,
-                "description": "The minimum number of seconds between polling, subject to the latency of the polling loop."
+                "description": "The minimum number of milliseconds between polling, subject to the latency of the polling loop."
               }
             },
             "required": [
@@ -471,7 +471,7 @@
                 "pollingIntervalMs": {
                   "type": "number",
                   "default": 200,
-                  "description": "The minimum number of seconds between polling, subject to the latency of the polling loop."
+                  "description": "The minimum number of milliseconds between polling, subject to the latency of the polling loop."
                 }
               },
               "required": [
@@ -562,7 +562,7 @@
                 "pollingIntervalMs": {
                   "type": "number",
                   "default": 200,
-                  "description": "The minimum number of seconds between polling, subject to the latency of the polling loop."
+                  "description": "The minimum number of milliseconds between polling, subject to the latency of the polling loop."
                 }
               },
               "required": [
@@ -595,7 +595,7 @@
             "pollingIntervalMs": {
               "type": "number",
               "default": 200,
-              "description": "The minimum number of seconds between polling, subject to the latency of the polling loop."
+              "description": "The minimum number of milliseconds between polling, subject to the latency of the polling loop."
             }
           },
           "required": [
@@ -630,7 +630,7 @@
             "pollingIntervalMs": {
               "type": "number",
               "default": 200,
-              "description": "The minimum number of seconds between polling, subject to the latency of the polling loop."
+              "description": "The minimum number of milliseconds between polling, subject to the latency of the polling loop."
             }
           },
           "required": [

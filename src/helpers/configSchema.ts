@@ -37,7 +37,7 @@ const modbusSchema = v.object({
     pollingIntervalMs: v.pipe(
         v.optional(v.number(), 200),
         v.description(
-            'The minimum number of seconds between polling, subject to the latency of the polling loop.',
+            'The minimum number of milliseconds between polling, subject to the latency of the polling loop.',
         ),
     ),
 });
@@ -225,7 +225,7 @@ export const configSchema = v.object({
                         pollingIntervalMs: v.pipe(
                             v.optional(v.number(), 200),
                             v.description(
-                                'The minimum number of seconds between polling, subject to the latency of the polling loop.',
+                                'The minimum number of milliseconds between polling, subject to the latency of the polling loop.',
                             ),
                         ),
                     }),
@@ -300,7 +300,7 @@ A longer time will smooth out load changes but may result in overshoot.`,
                 pollingIntervalMs: v.pipe(
                     v.optional(v.number(), 200),
                     v.description(
-                        'The minimum number of seconds between polling, subject to the latency of the polling loop.',
+                        'The minimum number of milliseconds between polling, subject to the latency of the polling loop.',
                     ),
                 ),
             }),
@@ -330,7 +330,7 @@ A longer time will smooth out load changes but may result in overshoot.`,
                 pollingIntervalMs: v.pipe(
                     v.optional(v.number(), 200),
                     v.description(
-                        'The minimum number of seconds between polling, subject to the latency of the polling loop.',
+                        'The minimum number of milliseconds between polling, subject to the latency of the polling loop.',
                     ),
                 ),
             }),

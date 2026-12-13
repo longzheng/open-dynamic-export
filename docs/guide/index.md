@@ -1,87 +1,98 @@
 # Getting started
 
-## Introduction
+Open Dynamic Export runs on a computer that can reach your inverters and site meter. It starts monitoring and calculating limits when the server starts. You can use a fixed cap without a utility account. For a new dynamic connection, check [distributor eligibility](/csip-aus/#testing-and-eligibility) first. Direct support for self-hosted installations is limited.
 
-_Open Dynamic Export_ is a Node/TypeScript project implementing dynamic export control/solar curtailment of inverters. It aims to solve these use cases:
+## Prepare the configuration
 
-- dynamic connection requirements (CSIP-AUS/SEP2/IEEE 2030.5) of various Australian energy distributors (DNSPs)
-- fixed/zero export limitations (e.g. 1.5kW export limit)
-- negative feed-in (e.g. Amber) export limitation
+```sh
+git clone https://github.com/longzheng/open-dynamic-export.git
+cd open-dynamic-export
+cp .env.example .env
+cp config/config.example.json config/config.json
+```
 
-## Architecture
+Keep the example environment variables, including the SEP2 file names even if you are not using CSIP-AUS. Set `TZ` to the site’s time zone. By default the application reads `config.json` and any device credentials from `CONFIG_DIR=./config`. Keep these files private.
+
+> [!WARNING]
+> The supplied example enables inverter writes with an empty set of limits. Set `inverterControl.enabled` to `false` before starting. An empty `setpoints` object does not disable control.
+
+Here is a complete monitoring configuration for a SunSpec inverter and a meter on the same TCP endpoint. It calculates a 1,500 W export limit. Replace the IP addresses, unit IDs and limit with values for your site.
+
+```json
+{
+    "setpoints": { "fixed": { "exportLimitWatts": 1500 } },
+    "inverters": [
+        {
+            "type": "sunspec",
+            "connection": { "type": "tcp", "ip": "192.168.1.6", "port": 502 },
+            "unitId": 1
+        }
+    ],
+    "inverterControl": { "enabled": false },
+    "meter": {
+        "type": "sunspec",
+        "connection": { "type": "tcp", "ip": "192.168.1.6", "port": 502 },
+        "unitId": 240,
+        "location": "feedin"
+    }
+}
+```
+
+The configuration pages show individual sections. Merge them into one JSON object without comments or trailing commas. See the [configuration schema](https://github.com/longzheng/open-dynamic-export/blob/main/config.schema.json) for field types and defaults.
+
+## Run the server
+
+> [!WARNING]
+> If you use InfluxDB, **back up your dedicated bucket before upgrading**. The [automatic migration](#influxdb-history) retains 24 hours of raw data and 30 days of five-minute summaries.
+
+Choose one installation method. Keep the server on a trusted network. The API has no built-in authentication and includes commands to start and stop the coordinator.
+
+### Docker Compose
+
+```sh
+docker compose up -d
+docker compose logs -f open-dynamic-export
+```
+
+Compose mounts `./config` and `./logs` into the container. Keep `CONFIG_DIR=./config` and `SERVER_PORT=3000` with the supplied mapping. To expose port 8080 on the host, change the Compose port mapping to `8080:3000` and leave the application port at 3000. The supplied service runs privileged for USB access. Remove `privileged: true` if you only use network devices.
+
+To update the published image, run `docker compose pull` followed by `docker compose up -d`. To build the checked-out source, run `docker compose up -d --build`.
+
+### Node.js
+
+Use Node.js 26 and the pnpm version in `package.json`. Install pnpm if needed.
+
+```sh
+npm install --global pnpm@12.29.0
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm start
+```
+
+For a direct Node installation, `SERVER_PORT` in `.env` sets the listening port.
+
+## Verify the site
+
+1. Open `http://localhost:3000/` or substitute the server address and host port. Check **Readings** for each [inverter](/configuration/inverters). Missing inverters can make the generation and load totals inaccurate.
+2. Check the [site meter](/configuration/meter) against known import and export. Grid import is positive and export is negative. Solar generation is positive.
+3. Open **Limits** to check each [setpoint](/configuration/setpoints) and which source wins. A calculated limit alone does not confirm the inverter has applied it.
+4. For supported Modbus inverters, enable [inverter control](/configuration/inverter-control) when ready. Restart after changing configuration. Use `docker compose restart open-dynamic-export` for JSON changes or `docker compose up -d --force-recreate` for environment changes. With Node, stop and restart `pnpm start`. Verify the measured export as demand changes.
+
+![Dashboard showing site readings and limits](/dashboard.png)
+
+## How control works
 
 ```mermaid
 flowchart LR
-    ODE(("open-dynamic-export"))
-    I["Inverter(s)"]
-    M["Site meter"]
-
-    CSIP-AUS --> DC
-    DC & F & NFI & MQTTL --> ODE
-    Configuration --> F
-    A["Amber API"] --> NFI
-    ODE <--> SunSpec & Modbus & HTTP & Proprietary & MQTT
-    Protocols <--> I & M
-
-    subgraph Setpoints
-    DC["Dynamic exports"]
-    F["Fixed/zero export"]
-    NFI["Negative feed-in"]
-    MQTTL["MQTT"]
-    end
-
-    subgraph Protocols
-    SunSpec
-    Modbus["Modbus TCP/RTU"]
-    HTTP
-    MQTT
-    Proprietary
-    end
+    S["Fixed, CSIP-AUS, MQTT or Amber limits"] --> C["Controller"]
+    M["Site meter"] --> C
+    I["Inverters"] -->|Generation| C
+    C -->|Enabled Modbus controls| I
+    C --> D["Dashboard and API"]
+    C --> P["Optional MQTT and InfluxDB"]
 ```
 
-### Setpoints
-
-The system uses one or more "setpoints" to set the operating envelope of the site. All setpoints are restrictive, that is a combination of multiple setpoints will evaluate all setpoints and enforce the most prohibitive value of each control type at any one time. [Learn more about configuring setpoints](/configuration/setpoints).
-
-### Inverters
-
-The system supports one or more inverters to measure the site's generation metrics and control the power output. [Learn more about configuring inverters](/configuration/inverters).
-
-### Site meter
-
-The system supports one site meter to measure the site's load and export metrics. [Learn more about configuring site meter](/configuration/meter).
-
-## Install
-
-1. Clone Git repo
-
-2. Copy `.env.example` and rename it to `.env` and change the values to suit your environment
-
-3. In the `/config` folder, make a copy of the `config.example.json` file and rename it to `config.json`. Update it with the relevant values, see the "Configuration" section for more details.
-
-Use Node or Docker to run the project.
-
-### Node
-
-You can run the Node project directly with the Node.js runtime.
-
-1. Install dependencies with `pnpm install`
-
-2. Build the project with `pnpm run build`
-
-3. Run the project with `pnpm start`
-
-### Docker compose
-
-1. Run `docker compose up -d` to use from the [Docker Hub image](https://hub.docker.com/r/longzhengau/open-dynamic-export) (optionally run `docker compose up -d --build` to build the image from the source code)
-
-2. If InfluxDB is configured, the app **automatically migrates the bucket on startup** to 24 hours of raw data and 30 days of summaries. Back up existing data before upgrading. See [InfluxDB history](#influxdb-history) for raw retention, five-minute rollups and migration.
-
-### Web UI
-
-You can view the dashboard at `http://localhost:3000` (or the server port you specified in the `.env` file).
-
-![Dashboard UI](/dashboard.png)
+The controller combines limits separately for each control mode. A [battery charge buffer](/configuration/battery) can raise the resulting export limit. See [publishing and monitoring](/configuration/publish) for API routes, MQTT payloads and InfluxDB setup.
 
 ## InfluxDB history
 

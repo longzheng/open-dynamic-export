@@ -1,63 +1,77 @@
 # CSIP-AUS
 
-[CSIP-AUS (Common Smart Inverter Profile Australia)](https://arena.gov.au/assets/2021/09/common-smart-inverter-profile-australia.pdf) is an electricity network communications standard.
+CSIP-AUS (Common Smart Inverter Profile Australia) uses IEEE 2030.5, also known as SEP2, to exchange controls and telemetry with an electricity distributor. Open Dynamic Export runs as a local gateway between the distributor and your inverters.
 
-It is based on the [IEEE 2030.5](https://standards.ieee.org/ieee/2030.5/5897/) standard and is used by Australian electricity utilities/DNSPs (Distributed Network Service Providers) to dyamically control site import and exports for dynamic/flexible connections. It is also referenced as SEP2 (Smart Energy Profile 2).
+## Testing and eligibility
 
-The project implements a CSIP-AUS compatible gateway client that interacts with the utility CSIP-AUS server. The initial implementation focuses on the [SA Power Networks requirements](https://www.talkingpower.com.au/71619/widgets/376925/documents/239205) and [Energy Queensland requirements](https://www.energex.com.au/__data/assets/pdf_file/0007/1072618/SEP2-Client-Handbook-13436740.pdf).
+**As of December 2026, prospects for direct support of self-hosted Open Dynamic Export (ODE) by distribution network service providers (DNSPs) are limited.** If you are planning a new dynamic connection, confirm that your distributor accepts the exact software client and inverter models you intend to use before buying equipment. There is no confirmed date for wider acceptance of standalone ODE.
 
-```mermaid
-sequenceDiagram
-    participant U as Utility<br>(CSIP-AUS server)
-    participant SC as CSIP-AUS client
-    participant C as Coordinator
-    participant D as DER
+### Queensland connections
 
-    loop
-    SC->>U: Discovery
-    U->>SC: Devices, programs, DER controls
-    SC->>U: Acknowledge DER controls
-    end
+ODE completed SA Power Networks testing for single and multiple inverters in October 2024. Energex and Ergon Energy previously accepted ODE for generation under transitional arrangements. [Queensland extended the transition to 1 November 2026](https://www.csipaus.org/certification).
 
-    SC->>C: Control schedules<br> and limits
+- **Existing sites** that signed up with ODE before the cutoff were advised they would continue receiving dynamic operating envelopes through their existing connection.
+- **New applications** and earlier applications without a nominated SEP2 provider can no longer select standalone ODE. Check the [Energex and Ergon Energy provider list](https://www.ergon.com.au/__data/assets/pdf_file/0005/1097744/Dynamic-Connections-Compliant-Providers.pdf) and confirm availability with your installer.
 
-    loop
-    D->>C: Metrics
-    Note over C: Get current schedule<br>Calculate target power level<br>to meet limits
-    C->>D: Inverter controls
-       end
+### What CACTUS testing covers
 
-    loop
-    SC->>U: Send DER status/capability/settings
-    SC->>U: Send site and DER telemetry
-    end
+Third-party integrators have run CSIP-AUS v1.2 tests against their own ODE-based systems using CACTUS, the Australian National University (ANU) test platform. Their feedback has helped improve how ODE handles communication outages, reconnection and changes in power limits.
 
-    box rgb(50,50,50) open-dynamic-export
-    participant SC
-    participant C
-    end
-```
+The [ANU testing and certification service](https://www.csipaus.org/certification) is free. Certification under SA TS 5573:2025 requires witnessed testing. Individual test runs do not establish certification for standalone ODE or every inverter it can control. Ask an integrator which product, inverter models and control profiles their approval covers.
 
-## Testing and certification
+### Why direct support is limited
 
-The CSIP-AUS client was tested and certified by the [South Australia Power Network (SAPN)](https://www.talkingpower.com.au/techproviders) for single and multi-inverter configurations in October 2024.
+**Clean Energy Council (CEC) listing.** The [CEC lists software clients with specific inverters](https://cleanenergycouncil.org.au/industry-programs/products-program/inverters/csip-aus-inverters). Since 1 July 2026, updating existing approved inverter listings costs A$250 per application, down from A$1,000. Each application covers one inverter manufacturer and one software client manufacturer. Multiple models can share the fee if ANU submits their reports on the same day. Reports submitted on different days require separate applications.
 
-Unfortunately due to different regional requirements, some DNSPs also require CSIP-AUS clients to be listed by the Clean Energy Council. Even though Clean Energy Council accepts SAPN testing certificates, the listing fee is $1,000 per device OEM which is cost prohibitive for open source projects.
+ODE works across brands and can pass limits to other controllers over MQTT. A single listing cannot cover all those combinations. Even with free testing, a volunteer project would need access to representative equipment, coordination with manufacturers and funding for repeated applications.
 
-| State | Utility                                             | Certification              | Tested             | Approved use                                                                                                                                                                                     |
-| ----- | --------------------------------------------------- | -------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| SA    | South Australia Power Network                       | Accepts SAPN certification | :white_check_mark: | :x: Requires CEC listing                                                                                                                                                                         |
-| QLD   | Energex<br>Ergon Energy                             | Accepts SAPN certification | :white_check_mark: | :white_check_mark: Does not require CEC listing, [separate complaint providers list](https://www.energex.com.au/__data/assets/pdf_file/0005/1097744/Dynamic-Connections-Compliant-Providers.pdf) |
-| VIC   | CitiPower<br>PowerCor<br>United<br>Jemena<br>Ausnet | ?                          | :x:                | :x: Requires CEC listing                                                                                                                                                                         |
+**Production certificates.** [National Energy Public Key Infrastructure (NEPKI)](https://nepki.com.au/node/13) issues production credentials to approved participants. Onboarding requires an organisation to take responsibility for the client, sign agreements and manage certificates. ODE is an individually maintained open-source project with no confirmed route to onboard in its own right. An integrator can seek approval for its own product, but that approval would not extend to independent installations.
+
+**Distributor onboarding.** A distributor may also require the provider to register with its utility server before installers can select it. Local monitoring, fixed limits, Amber and MQTT remain available without a DNSP connection. Receiving a distributor’s schedules over CSIP-AUS still requires authorised access, even if you only want to monitor limits.
 
 ## Device certificate
 
-CSIP-AUS uses PKI certificates to authenticate the connection/site/device to the utility's server.
+The steps below are for installations with an approved provider or a test environment. Generating a key or signing a certificate locally does not grant access to a distributor’s server.
 
-As a direct gateway client, the client requires a device certificate and manufacturer certificate to authenticate with the utility server. The device certificate is signed by the manufacturer certificate, and the manufacturer certificate is signed by the utility's root certificate.
+1. Obtain the device certificate chain and matching private key through your provider’s provisioning process. Place them in `CONFIG_DIR` as `cert.pem` and `key.pem`, or set `SEP2_CERT_FILE` and `SEP2_KEY_FILE` to their filenames in `.env`.
+2. Configure the [CSIP-AUS setpoint](/configuration/setpoints#csip-aus-dynamic-connection) with the assigned host, discovery path and any required registration details. Keep the configuration directory writable so the client can cache defaults.
+3. From a Node.js checkout with dependencies installed, run `pnpm run cert:lfdi` to display the Long Form Device Identifier (LFDI). A running client also exposes `lfdi` and `sfdi` at `/api/csipAus/status`.
 
-### Energex/Ergon Energy
+### Certificate tools for providers
 
-The client has been listed as a [compliant provider for Energex/Ergon Energy](https://www.energex.com.au/__data/assets/pdf_file/0005/1097744/Dynamic-Connections-Compliant-Providers.pdf).
+The generation scripts use fixed paths under `./config` relative to the repository root. The running gateway needs only its device credentials. Keep manufacturer signing keys off the gateway.
 
-A free device certificate for Energex/Ergon Energy (Queensland) can be obtained by contacting support@opendynamicexport.com
+- `pnpm run cert:device-request` creates `config/key.pem` and the signing request `config/cert_req.csr`. Submit only the request to the issuer.
+- On an authorised signing system, `pnpm run cert:device-generate` uses the request, `config/mica_certificate.pem`, `config/mica_key.pem` and `SEP2_PEN` to produce `config/cert.pem` with the manufacturer chain appended.
+
+## Schedules and telemetry
+
+```mermaid
+sequenceDiagram
+    participant U as Utility
+    participant G as Gateway
+    participant C as Controller
+    participant I as Inverters
+    G->>U: Discover resources and register if required
+    loop Poll utility
+        G->>U: Request programs and controls
+        U-->>G: Defaults and scheduled events
+        G->>C: Current limits
+    end
+    loop Control cycle
+        I-->>C: Generation and status
+        C->>C: Combine site readings and setpoints
+        C->>I: Apply commands when enabled
+    end
+    G->>U: Report capabilities, settings, status and telemetry
+```
+
+Programs with lower numeric primacy take priority. The gateway evaluates each control mode separately. Scheduled limits can ramp according to `rampTms` or `setGradW`, so the current value can differ from the target. Other [setpoints](/configuration/setpoints) can further restrict the result.
+
+## Outages and restarts
+
+- **While running**, the gateway keeps downloaded schedules through a communication outage. Events still expire at their scheduled time.
+- **After a restart**, the gateway can restore matching cached defaults. It must fetch scheduled events again before using them.
+- **Without a utility default**, the optional `fixedDefault` supplies export and import fallback values. With neither default, a power limit can be unbounded unless another setpoint supplies it.
+
+Check **Limits** and `GET /api/csipAus/status` when troubleshooting. Compare the last successful and failed DeviceCapability and DER program polls, `controlsDataSource` (cache, server or null), program primacy and `selectedDefault`. For each mode, `current` shows the winning setpoint and `fallback` shows the default source and value. A null fallback power value means no cap. The `connected` flag tracks DeviceCapability polling and cannot confirm that an inverter applied a command.

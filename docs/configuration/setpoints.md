@@ -1,8 +1,6 @@
 # Setpoints
 
-One or more setpoints can be configured to set the operating envelope of the site.
-
-All setpoints are restrictive, that is a combination of multiple setpoints will evaluate all setpoints and enforce the most prohibitive value of each control type at any one time.
+A setpoint supplies one or more limits. Combine sources under the same `setpoints` key. For example, a fixed cap of 5,000 W and an MQTT cap of 2,000 W give a 2,000 W export limit. When MQTT clears its cap, the fixed cap remains.
 
 The supported keys under `setpoints` are `fixed`, `csipAus`, `mqtt` and `negativeFeedIn`. Unknown keys here prevent startup so a limit cannot be silently dropped.
 
@@ -10,45 +8,52 @@ The supported keys under `setpoints` are `fixed`, `csipAus`, `mqtt` and `negativ
 
 ## Control modes
 
-The software supports 6 control modes mapped to the CSIP-AUS Dynamic Operating Envelope (DOE) modes.
+The controller selects the lowest number or `false` for each mode independently. With no applicable limit, connection and energisation default to true and power is uncapped by that mode. The optional [battery charge buffer](/configuration/battery) can then raise the export cap.
 
-| Mode            | Description                                                                                    | Overlap resolution     | Default value |
-| --------------- | ---------------------------------------------------------------------------------------------- | ---------------------- | ------------- |
-| opModConnect    | Connection to the grid                                                                         | Prioritize disconnect  | Connect       |
-| opModEnergize   | Generate or consume energy (in practice for most inverters this is the same as `opModConnect`) | Prioritize de-energize | Energized     |
-| opModExportLimW | Maximum site export limit (in watts)                                                           | Lower limit            | Unlimited     |
-| opModGenLimW    | Maximum inverter generation limit (in watts)                                                   | Lower limit            | Unlimited     |
-| opModImpLimW    | Maximum site import limit (in watts)                                                           | Lower limit            | Unlimited     |
-| opModLoadLimW   | Maximum controllable load limit (in watts)                                                     | Lower limit            | Unlimited     |
+| MQTT and API field | Meaning                    | Fixed configuration field |
+| ------------------ | -------------------------- | ------------------------- |
+| `opModConnect`     | Grid connection            | `connect`                 |
+| `opModEnergize`    | Energisation               | `connect`                 |
+| `opModExpLimW`     | Site export in watts       | `exportLimitWatts`        |
+| `opModGenLimW`     | Generation in watts        | `generationLimitWatts`    |
+| `opModImpLimW`     | Site import in watts       | `importLimitWatts`        |
+| `opModLoadLimW`    | Controllable load in watts | `loadLimitWatts`          |
 
-## CSIP-AUS dynamic connection
+Import and load limits appear in the API and MQTT output. The inverter controller does not enforce them by controlling battery charging or site loads.
 
-Apply dynamic limits from an Australian energy utility CSIP-AUS server using a setpoint.
+## Fixed limit
 
-> [!IMPORTANT]
-> This CSIP-AUS client cannot run without device certificates (and manufacturer certificates). See the [CSIP-AUS section](/csip-aus) for more information.
+For zero export, set `exportLimitWatts` to 0. The inverter can still supply local demand. A generation limit caps output regardless of demand. All fixed fields are optional and power limits must be non-negative.
 
-To use the CSIP-AUS provided limits as a setpoint, add following property to `config.json`
-
-```jsonc
+```json
 {
     "setpoints": {
-        "csipAus": {
-            "host": "https://sep2-test.energyq.com.au", // (string) required: the CSIP-AUS server host
-            "dcapUri": "/api/v2/dcap", // (string) required: the device capability discovery URI
-            "nmi": "1234567890", // (string) optional: for utilities that require in-band registration, the NMI of the site
-            "fixedDefault": // (object) optional: the default limits in case CSIP-AUS server is unreachable and there is no default control which may be defined in the connection agreement
-            {
-                "exportLimitWatts": 1500, // (number) the default export limit in watts
-                "importLimitWatts": 1500, // (number) the default import limit in watts
-            }
-        }
+        "fixed": { "exportLimitWatts": 0, "generationLimitWatts": 5000 }
     }
-    ...
 }
 ```
 
-The `nmi` is not required for Energex/Ergon Energy/Energy Queensland.
+## CSIP-AUS dynamic connection
+
+Obtain a [device certificate and connection details](/csip-aus/) from your provider. Replace the example server, DeviceCapability path and fallback values. Include `nmi` (10 or 11 characters) only when required for in-band registration.
+
+```json
+{
+    "setpoints": {
+        "csipAus": {
+            "host": "https://utility.example",
+            "dcapUri": "/dcap",
+            "nmi": "1234567890",
+            "fixedDefault": {
+                "exportLimitWatts": 1500,
+                "importLimitWatts": 5000
+            }
+        }
+    }
+}
+```
+
+Use `fixedDefault` only for agreed fallback values. If supplied, both limits are required. A selected utility default takes precedence over this object. Use a separate `fixed` setpoint for a cap that should also apply during scheduled events.
 
 ### Control response delivery
 
@@ -60,84 +65,45 @@ The client retries pending responses using the original timestamp and reply addr
 
 The client attempts delivery immediately. It retries transient failures with exponential backoff and jitter for up to five minutes from the status change. For `EventStarted`, the retry window ends at the effective event end, following Energex guidance. A restart preserves the next retry time, including any server-specified `Retry-After` delay, and does not extend either window. The client remembers the last 1,000 successful, expired or permanently failed responses across restarts so repeated polls cannot start a fresh retry window for those responses.
 
-## Fixed limit
-
-To use a setpoint to specify fixed limits (such as for fixed export limits), add the following property to `config.json`
-
-```jsonc
-{
-    "setpoints": {
-        "fixed": {
-            "connect": true, // (true/false) optional: whether the inverters should be connected to the grid
-            "exportLimitWatts": 5000, // (number) optional: the maximum export limit in watts
-            "generationLimitWatts": 10000, // (number) optional: the maximum generation limit in watts
-            "importLimitWatts": 5000, // (number) optional: the maximum import limit in watts (not currently used)
-            "loadLimitWatts": 10000 // (number) optional: the maximum load limit in watts (not currently used)
-        }
-    }
-    ...
-}
-```
-
 ## MQTT
 
-To specify setpoint limits based on a MQTT topic, add the following property to `config.json`
+Subscribe to a dedicated input topic. Add `username` and `password` if required. Use a different topic for [publishing results](/configuration/publish).
 
-```jsonc
+```json
 {
     "setpoints": {
-        "mqtt": {
-            "host": "mqtt://192.168.1.123",
-            "topic": "setpoints"
-        }
+        "mqtt": { "host": "mqtt://192.168.1.123", "topic": "setpoints" }
     }
-    ...
 }
 ```
 
-The MQTT topic must contain a JSON message that meets the following schema
+Publish a JSON object using any combination of the six fields above. Use booleans for connection and energisation and numbers for watts.
 
-```jsonc
+```json
 {
-    // MQTT control payload for inverter operating mode / limits.
-    // All fields are optional: omit fields you are not setting.
-    //
-    // Units:
-    // - *LimW fields are watts (W)
-    // - opModConnect/opModEnergize are booleans
-    //
-    // Typical intent (aligning with earlier docs):
-    // - opModConnect: connect/disconnect inverter (or enable/disable grid connection mode)
-    // - opModEnergize: energize/enable inverter operation
-    // - opModGenLimW: generation limit (W)
-    // - opModExpLimW: export limit (W)
-    // - opModImpLimW: import limit (W)
-    // - opModLoadLimW: load limit (W)
-
     "opModConnect": true,
     "opModEnergize": true,
     "opModExpLimW": 0,
     "opModGenLimW": 5000,
     "opModImpLimW": 3000,
-    "opModLoadLimW": 3500,
+    "opModLoadLimW": 3500
 }
 ```
 
+Each valid message replaces the previous one. Send `{}` to clear all MQTT limits. Invalid JSON, validation failures and broker reconnects leave the last valid message in effect. There is no automatic expiry.
+
 ## Negative feed-in
 
-To set a zero export limit setpoint based on negative feed-in, add the following property to `config.json`
+Amber sets zero export when the current feed-in interval costs you money (positive `perKwh` in the Amber API). If no interval covers the current time, this source supplies no cap. Omit `siteId` only if the account has exactly one active site.
 
-For Amber Electric:
-
-```jsonc
+```json
 {
     "setpoints": {
         "negativeFeedIn": {
-            "type": "amber", // (string) required: the source of the negative feed-in data
-            "apiKey": "asdf", // (string) required: the Amber API key
-            "siteId": "12345" // (string) optional: the Amber site ID. If not supplied, it will automatically select the first site in the account (will error if there are multiple sites)
+            "type": "amber",
+            "apiKey": "YOUR_AMBER_API_KEY",
+            "siteId": "YOUR_SITE_ID"
         }
     }
-    ...
 }
 ```

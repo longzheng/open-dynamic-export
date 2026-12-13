@@ -1,116 +1,68 @@
-<img src="https://github.com/user-attachments/assets/9a1ba915-410d-4349-a2ff-4d226aea0a88" width="250" alt="Logo" />
+<img src="docs/public/logo.svg" width="160" alt="Open Dynamic Export logo" />
 
-## About
+# Open Dynamic Export
 
-This project aims to implement dynamic export control/solar curtailment of inverters using Node.js/TypeScript to satisfy
+Control solar export locally using a site meter and one or more inverters. Open Dynamic Export adjusts generation as household demand changes. You can combine a fixed export cap (including zero export) with utility schedules, electricity prices and MQTT commands.
 
-- dynamic connection requirements (CSIP-AUS/SEP2/IEEE 2030.5) of various Australian energy distributors (DNSPs)
-    - certified by SA Power Networks (1/10/2024)
-- fixed/zero export limitations (e.g. 1.5kW export limit)
-- negative feed-in (e.g. Amber) export limitation
+[Getting started](https://opendynamicexport.com/guide/) · [Configuration schema](config.schema.json) · [CSIP-AUS setup and eligibility](https://opendynamicexport.com/csip-aus/)
 
-## Documentation
+| Component  | Support                                                                    |
+| ---------- | -------------------------------------------------------------------------- |
+| Inverters  | SunSpec and SMA Core1 over Modbus TCP or RTU. MQTT provides readings only. |
+| Site meter | SunSpec, SMA Core1, Tesla Powerwall 2 Gateway or MQTT                      |
+| Setpoints  | Fixed limits, CSIP-AUS, MQTT and Amber feed-in prices                      |
+| Monitoring | Web dashboard, REST API, optional MQTT publishing and InfluxDB 2 logging   |
 
-[View documentation](https://opendynamicexport.com/guide/)
+The CSIP-AUS client supports discovery, in-band registration, scheduled controls, default limits, ramping, DER reporting and site and inverter telemetry. Import and load limits are reported, but the controller does not manage battery charging or switch loads.
 
-## Features
+### Dynamic connection eligibility
 
-- [x] Limits control
-    - [x] Fixed limits
-    - [x] Dynamic negative feed-in
-    - [x] CSIP-AUS
-- [x] Inverter integration
-    - [x] SunSpec Modbus TCP
-    - [x] SunSpec Modbus RTU
-- [x] Meter integration
-    - [x] SunSpec Modbus TCP
-    - [x] SunSpec Modbus RTU
-    - [x] Tesla Powerwall
-- [x] CSIP-AUS/SEP2/IEEE 2030.5 client
-    - [x] Discovery and scheduled entity polling
-    - [x] ConnectionPoint in-band registration
-    - [x] DER status/capability/settings reporting
-    - [x] DER control scheduling and default DER control fallback
-    - [x] Site/DER "mirror usage point" "mirror meter reading" reporting
-    - [x] Software-based limit ramping (`setGradW` or `rampTms`)
-- [x] Metrics logging in InfluxDB
+Direct DNSP support for self-hosted Open Dynamic Export is limited. Third-party integrators have tested ODE-based systems with CACTUS. Those results do not give independent installations a CEC listing or production credentials through NEPKI. Energex and Ergon Energy stopped accepting standalone ODE for new applications on 1 November 2026. See [existing Queensland connections, testing and approval costs](https://opendynamicexport.com/csip-aus/#testing-and-eligibility).
 
-## Install
+## Upgrading
 
-1. Clone Git repo
+- Remove `setpoints.twoWayTariff` before upgrading from v0.22 or earlier. If you need scheduled limits, arrange a replacement such as [MQTT setpoints](https://opendynamicexport.com/configuration/setpoints#mqtt) first. Unknown setpoint keys prevent startup.
+- If you use InfluxDB, **back up your dedicated bucket before upgrading**. The [automatic migration](docs/guide/index.md#influxdb-history) keeps 24 hours of raw data and 30 days of summaries.
 
-2. Copy `.env.example` and rename it to `.env` and change the values to suit your environment
+## Quick start
 
-3. In the `/config` folder, make a copy of the `config.example.json` file and rename it to `config.json`. Update it with the relevant values, see the "Configuration" section for more details.
+From a fresh clone, create the two local configuration files.
 
-Use Node or Docker to run the project.
-
-### Node
-
-You can run the Node project directly with the Node.js runtime.
-
-1. Install dependencies with `pnpm install`
-
-2. Build the project with `pnpm run build`
-
-3. Run the project with `pnpm start`
-
-### Docker compose
-
-1. Run `docker compose up -d` to use from the [Docker Hub image](https://hub.docker.com/r/longzhengau/open-dynamic-export) (optionally run `docker compose up -d --build` to build the image from the source code)
-
-2. If InfluxDB is configured, the app **automatically migrates the bucket on startup** to 24 hours of raw data and 30 days of summaries. Back up existing data before upgrading. See [InfluxDB history](docs/guide/index.md#influxdb-history) for raw retention, five-minute rollups and migration.
-
-### Web UI
-
-You can view the dashboard at `http://localhost:3000` (or the server port you specified in the `.env` file).
-
-## Debug
-
-### VSCode
-
-Run debug configuration "Docker: Build and attach to Node".
-
-### Docker compose
-
-Run `docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d --build` to start the Node.js container with debugging port opened.
-
-## CSIP-AUS Private key and CSR
-
-CSIP-AUS uses PKI certificates to authorise and identify clients.
-
-As a direct client, there needs to be two certificates, one for the "manufacturer" and one for the "device". The "manufacturer" certificate needs to be signed by the utility Smart Energy Root CA (SERCA). Then the "device" certificate is signed with the "manufacturer" certificate & key.
-
-To generate a device certificate key and certificate signing request.
-
-```bash
-pnpm run cert:device-request
+```sh
+cp .env.example .env
+cp config/config.example.json config/config.json
 ```
 
-For local testing, generate a valid self signed certificate using
+**The example enables inverter writes and has no setpoints.** Set `inverterControl.enabled` to `false` before the first run. Set your time zone in `.env`, replace the example inverter and meter addresses and unit IDs, and configure [setpoints](https://opendynamicexport.com/configuration/setpoints). Keep the dashboard and API on a trusted network.
 
-```bash
-openssl req -x509 -new -key key.pem -out cert.pem -sha256 -days 3650 -nodes -subj "/"
+### Docker Compose
+
+```sh
+docker compose up -d
+docker compose logs -f open-dynamic-export
 ```
 
-For live testing, generate a valid device certificate by signing it with the manufacturer certificate.
+Compose uses the [Docker Hub image](https://hub.docker.com/r/longzhengau/open-dynamic-export). Use `docker compose up -d --build` to build this checkout. See the [installation guide](https://opendynamicexport.com/guide/) for port mapping and serial device access.
 
-```bash
-pnpm run cert:device-generate
+### Node.js
+
+Use Node.js 26 and the pnpm version pinned in [package.json](package.json).
+
+```sh
+npm install --global pnpm@12.29.0
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm start
 ```
 
-To view the device certificate LFDI
+Open the [dashboard](http://localhost:3000/) and [API documentation](http://localhost:3000/api/docs). Verify the meter direction, inverter readings and active limits before enabling writes and restarting. MQTT inverters need an external controller.
 
-```
-http://localhost:3000/csipAus/id
-```
+## Development
 
-The manufacturer certificate is signed manually by the utility. The certificate key and certificate signing request can be generated with
-
-```bash
-openssl ecparam -name secp256r1 -genkey -noout -out mica_key.pem
-openssl req -new -key mica_key.pem -out mica_cert_req.csr -sha256 -subj "/"
-```
+- Run `pnpm run dev` for the application or `pnpm run docs:dev` for the website.
+- Run `pnpm run lint`, `pnpm run build` and `pnpm test` for application checks. Build the website with `pnpm run docs:build`.
+- See [Runtime state machines](STATE_MACHINES.md) for polling, control and recovery behaviour.
+- To debug in VS Code, select **Docker: Build debug and attach to Node**. Alternatively, run `docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d --build` and attach to port 9229 on an isolated development network.
 
 ## Publishing a release
 
@@ -128,22 +80,4 @@ for that tag before starting another release. Existing release notes are preserv
 
 ## Motivation
 
-My parents living in Queensland have a solar PV system and was required to move to Energex's dynamic connection to install an Tesla Powerwal battery because the total inverter capacity was >10kVA. A requirement of the dynamic connection is the use of a "complaint provider" (SEP2 client/device) to manage the solar inverters to meet dynamic export rules.
-
-I opted for the CATCH Power Solar Relay solution since it was already installed at the site (for hot water control) and I wanted to support an Australian company. Unfortunately my experience with their product was subpar due to confusing UIs and a buggy implementation of SunSpec which does not support daisy chained Fronius inverters. I spent considerable time debugging their Modbus implementation and I tried to contact them to help improve their product but they were quite arrogant and not interested in my feedback.
-
-So I thought I should put my efforts on making a better product that is open source since I have an interest in energy markets and was curious about the SEP2/CSIP-AUS standards.
-
-I got in touch with Energy Queensland who was surprisingly helpful (for a government agency) and was open to the idea of an open-source client.
-
-## Resources
-
-- [SEP2 Client Handbook published by Energy Queensland](https://www.energex.com.au/__data/assets/pdf_file/0007/1072618/SEP2-Client-Handbook-13436740.pdf)
-- [IEEE 2030.5 standard](https://standards.ieee.org/ieee/2030.5/5897/)
-- [IEEE 2030.5 Data Model](https://zepben.github.io/evolve/docs/2030-5/)
-- [SEP2 Common Library](https://github.com/ethanndickson/sep2_common) Rust library
-- [SEP2-Tools](https://github.com/aguinane/SEP2-Tools) Python library
-- [Common Smart Inverter Profile - IEEE 2030.5 Implementation Guide for Smart Inverters v2.1](https://sunspec.org/wp-content/uploads/2019/08/CSIPImplementationGuidev2.103-15-2018.pdf)
-- [Common Smart Inverter Profile – Australia v1.1a](https://arena.gov.au/assets/2021/09/common-smart-inverter-profile-australia.pdf)
-- [Common Smart Inverter Profile - Australia - Test Procedures v1.0](https://bsgip.com/wp-content/uploads/2023/09/CSIP-AUS-Comms-Client-Test-Procedures-v1.0-final.pdf)
-- [SA Power Networks - Dynamic Exports Test Procedure v1.2](https://www.talkingpower.com.au/download_file/872/629)
+My parents needed a dynamic connection when adding a Tesla Powerwall to their Queensland solar installation. Their existing controller struggled with daisy-chained Fronius inverters. Debugging that setup and talking to Energy Queensland led me to build an open-source CSIP-AUS client with local inverter control.
