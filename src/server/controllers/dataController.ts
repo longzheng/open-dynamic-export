@@ -1,4 +1,5 @@
-import { Controller, Get, OperationId, Route, Tags } from 'tsoa';
+import type { HistoryRange } from '../../helpers/influxdb.js';
+import { Controller, QueryParam, Get, OperationId, Route, Tags } from 'tsoa';
 import {
     getConnection,
     getDERRealPower,
@@ -16,55 +17,55 @@ import {
 export class DataController extends Controller {
     @Get('siteRealPower')
     @OperationId('siteRealPower')
-    public siteRealPower() {
-        return getRealPowerSite();
+    public siteRealPower(@QueryParam() range: HistoryRange = '24h') {
+        return getRealPowerSite(range);
     }
 
     @Get('derRealPower')
     @OperationId('derRealPower')
-    public derRealPower() {
-        return getDERRealPower();
+    public derRealPower(@QueryParam() range: HistoryRange = '24h') {
+        return getDERRealPower(range);
     }
 
     @Get('loadRealPower')
     @OperationId('loadRealPower')
-    public loadRealPower() {
-        return getLoadRealPower();
+    public loadRealPower(@QueryParam() range: HistoryRange = '24h') {
+        return getLoadRealPower(range);
     }
 
     @Get('exportLimit')
     @OperationId('exportLimit')
-    public exportLimit() {
-        return getExportLimit();
+    public exportLimit(@QueryParam() range: HistoryRange = '24h') {
+        return getExportLimit(range);
     }
 
     @Get('generationLimit')
     @OperationId('generationLimit')
-    public generationLimit() {
-        return getGenerationLimit();
+    public generationLimit(@QueryParam() range: HistoryRange = '24h') {
+        return getGenerationLimit(range);
     }
 
     @Get('importLimit')
     @OperationId('importLimit')
-    public importLimit() {
-        return getImportLimit();
+    public importLimit(@QueryParam() range: HistoryRange = '24h') {
+        return getImportLimit(range);
     }
 
     @Get('loadLimit')
     @OperationId('loadLimit')
-    public loadLimit() {
-        return getLoadLimit();
+    public loadLimit(@QueryParam() range: HistoryRange = '24h') {
+        return getLoadLimit(range);
     }
 
     @Get('connection')
     @OperationId('connection')
-    public connection() {
-        return getConnection();
+    public connection(@QueryParam() range: HistoryRange = '24h') {
+        return getConnection(range);
     }
 
     @Get('energize')
     @OperationId('energize')
-    public energize() {
-        return getEnergize();
+    public energize(@QueryParam() range: HistoryRange = '24h') {
+        return getEnergize(range);
     }
 }

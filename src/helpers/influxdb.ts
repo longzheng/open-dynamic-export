@@ -1,4 +1,11 @@
-import { InfluxDB, Point } from '@influxdata/influxdb-client';
+import {
+    InfluxDB,
+    Point,
+    flux,
+    fluxDuration,
+    fluxExpression,
+    type ParameterizedQuery,
+} from '@influxdata/influxdb-client';
 import type {
     ControlType,
     RandomizedControlSchedule,
@@ -13,6 +20,8 @@ import type { FallbackControl } from '../sep2/helpers/fallbackControl.js';
 import { numberWithPow10 } from './number.js';
 import { objectEntriesWithType } from './object.js';
 import { env } from './env.js';
+import { pinoLogger } from './logger.js';
+import { migrateInfluxDB } from './influxdbMigration.js';
 
 const influxDB = (() => {
     const org = env.INFLUXDB_ORG;
@@ -25,8 +34,9 @@ const influxDB = (() => {
         return null;
     }
 
+    const url = `http://${host}:${port}`;
     const db = new InfluxDB({
-        url: `http://${host}:${port}`,
+        url,
         token,
         writeOptions: {
             flushInterval: 5_000,
@@ -38,10 +48,43 @@ const influxDB = (() => {
     const writeApi = db.getWriteApi(org, bucket);
 
     return {
+        bucket,
+        org,
+        url,
+        token,
         queryApi,
         writeApi,
     };
 })();
+
+let historyBucket: string | undefined;
+
+export async function initializeHistory() {
+    if (!influxDB) return;
+    const history = `${influxDB.bucket}_5m`;
+    const { url, token, org } = influxDB;
+    const queryApi = new InfluxDB({ url, token, timeout: 120_000 }).getQueryApi(
+        org,
+    );
+    try {
+        await migrateInfluxDB({
+            ...influxDB,
+            history,
+            queryApi,
+            onArchiveReady: () => {
+                historyBucket = history;
+            },
+        });
+        historyBucket = history;
+        pinoLogger.info({ history }, 'InfluxDB history ready');
+    } catch (error) {
+        pinoLogger.error(
+            { err: error, historyBucket },
+            'InfluxDB history maintenance failed. Retrying in five minutes.',
+        );
+        setTimeout(() => void initializeHistory(), 300_000).unref();
+    }
+}
 
 export function writeSiteSamplePoints(siteSample: SiteSample) {
     if (!influxDB) {
@@ -726,199 +769,80 @@ export function writeActiveControlLimit({
     }
 }
 
-export function queryRealPowerSite() {
-    if (!influxDB) {
-        throw new Error("InfluxDB isn't available");
-    }
+export type HistoryRange = '24h' | '7d' | '30d';
 
-    return influxDB.queryApi.collectRows<{
-        phase: string;
-        type: string;
-        _time: string;
-        _value: number | null;
-    }>(
-        `
-from(bucket: "data")
-  |> range(start: -24h, stop: now())
-  |> filter(fn: (r) => r["_measurement"] == "sample")
-  |> filter(fn: (r) => r["_field"] == "realPower" and r["type"] == "site" and r["phase"] == "net")
-  |> aggregateWindow(every: 1m, fn: last, createEmpty: true)
-`,
+type PowerRow = {
+    phase: string;
+    type: string;
+    _time: string;
+    _value: number;
+};
+
+type LimitRow<T> = {
+    name?: string;
+    _measurement: string;
+    _time: string;
+    _value: T;
+    control?: string;
+};
+
+export function queryPower(type: 'site' | 'der' | 'load', range: HistoryRange) {
+    return queryHistory<PowerRow>(
+        range,
+        flux`r._measurement == "sample" and r._field == "realPower" and r.type == ${type} and r.phase == "net"`,
+        true,
     );
 }
 
-export function queryDERRealPower() {
-    if (!influxDB) {
-        throw new Error("InfluxDB isn't available");
-    }
-
-    return influxDB.queryApi.collectRows<{
-        phase: string;
-        type: string;
-        _time: string;
-        _value: number | null;
-    }>(
-        `
-from(bucket: "data")
-  |> range(start: -24h, stop: now())
-  |> filter(fn: (r) => r["_measurement"] == "sample")
-  |> filter(fn: (r) => r["_field"] == "realPower" and r["type"] == "der" and r["phase"] == "net")
-  |> aggregateWindow(every: 1m, fn: last, createEmpty: true)
-`,
+export function queryLimit<T extends boolean | number>(
+    field: ControlType,
+    range: HistoryRange,
+) {
+    return queryHistory<LimitRow<T>>(
+        range,
+        flux`(r._measurement == "controlScheduler" or r._measurement == "controlLimit") and r._field == ${field}`,
+        false,
     );
 }
 
-export function queryLoadRealPower() {
+async function queryHistory<T>(
+    range: HistoryRange,
+    filter: ParameterizedQuery,
+    power: boolean,
+) {
     if (!influxDB) {
         throw new Error("InfluxDB isn't available");
     }
+    const { queryApi, bucket } = influxDB;
+    const hour = 3_600_000;
+    const now = Date.now();
+    const hours = { '24h': 24, '7d': 168, '30d': 720 }[range];
+    const start = new Date(now - hours * hour);
+    const stop = new Date(now);
+    const window = range === '24h' ? '1m' : range === '7d' ? '15m' : '1h';
+    const aggregate = power && range !== '24h' ? 'mean' : 'last';
 
-    return influxDB.queryApi.collectRows<{
-        phase: string;
-        type: string;
-        _time: string;
-        _value: number | null;
-    }>(
-        `
-from(bucket: "data")
-  |> range(start: -24h, stop: now())
-  |> filter(fn: (r) => r["_measurement"] == "sample")
-  |> filter(fn: (r) => r["_field"] == "realPower" and r["type"] == "load" and r["phase"] == "net")
-  |> aggregateWindow(every: 1m, fn: last, createEmpty: true)
-`,
-    );
-}
-
-export function queryExportLimit() {
-    if (!influxDB) {
-        throw new Error("InfluxDB isn't available");
+    function read(source: string, from: Date, to: Date) {
+        return queryApi.collectRows<T>(flux`
+from(bucket: ${source})
+  |> range(start: ${from}, stop: ${to})
+  |> filter(fn: (r) => ${filter})
+  |> aggregateWindow(every: ${fluxDuration(window)}, fn: ${fluxExpression(aggregate)}, createEmpty: false)
+`);
     }
 
-    return influxDB.queryApi.collectRows<{
-        name: string;
-        _measurement: string;
-        _time: string;
-        _value: number | null;
-        control: string;
-    }>(
-        `
-from(bucket: "data")
-  |> range(start: -24h, stop: now())
-  |> filter(fn: (r) => r["_measurement"] == "controlScheduler" or r["_measurement"] == "controlLimit")
-  |> filter(fn: (r) => r["_field"] == "opModExpLimW")
-  |> aggregateWindow(every: 5m, fn: last, createEmpty: true)
-`,
-    );
-}
-
-export function queryGenerationLimit() {
-    if (!influxDB) {
-        throw new Error("InfluxDB isn't available");
+    if (range === '24h' || !historyBucket) {
+        return read(bucket, start, stop);
     }
 
-    return influxDB.queryApi.collectRows<{
-        name: string;
-        _measurement: string;
-        _time: string;
-        _value: number | null;
-        control: string;
-    }>(
-        `
-from(bucket: "data")
-  |> range(start: -24h, stop: now())
-  |> filter(fn: (r) => r["_measurement"] == "controlScheduler" or r["_measurement"] == "controlLimit")
-  |> filter(fn: (r) => r["_field"] == "opModGenLimW")
-  |> aggregateWindow(every: 5m, fn: last, createEmpty: true)
-`,
-    );
-}
-
-export function queryImportLimit() {
-    if (!influxDB) {
-        throw new Error("InfluxDB isn't available");
-    }
-
-    return influxDB.queryApi.collectRows<{
-        name: string;
-        _measurement: string;
-        _time: string;
-        _value: number | null;
-        control: string;
-    }>(
-        `
-from(bucket: "data")
-  |> range(start: -24h, stop: now())
-  |> filter(fn: (r) => r["_measurement"] == "controlScheduler" or r["_measurement"] == "controlLimit")
-  |> filter(fn: (r) => r["_field"] == "opModImpLimW")
-  |> aggregateWindow(every: 5m, fn: last, createEmpty: true)
-`,
-    );
-}
-
-export function queryLoadLimit() {
-    if (!influxDB) {
-        throw new Error("InfluxDB isn't available");
-    }
-
-    return influxDB.queryApi.collectRows<{
-        name: string;
-        _measurement: string;
-        _time: string;
-        _value: number | null;
-        control: string;
-    }>(
-        `
-from(bucket: "data")
-  |> range(start: -24h, stop: now())
-  |> filter(fn: (r) => r["_measurement"] == "controlScheduler" or r["_measurement"] == "controlLimit")
-  |> filter(fn: (r) => r["_field"] == "opModLoadLimW")
-  |> aggregateWindow(every: 5m, fn: last, createEmpty: true)
-`,
-    );
-}
-
-export function queryConnection() {
-    if (!influxDB) {
-        throw new Error("InfluxDB isn't available");
-    }
-
-    return influxDB.queryApi.collectRows<{
-        name: string;
-        _measurement: string;
-        _time: string;
-        _value: boolean | null;
-    }>(
-        `
-from(bucket: "data")
-  |> range(start: -24h, stop: now())
-  |> filter(fn: (r) => r["_measurement"] == "controlScheduler" or r["_measurement"] == "controlLimit")
-  |> filter(fn: (r) => r["_field"] == "opModConnect")
-  |> aggregateWindow(every: 5m, fn: last, createEmpty: true)
-  |> yield(name: "last")
-`,
-    );
-}
-
-export function queryEnergize() {
-    if (!influxDB) {
-        throw new Error("InfluxDB isn't available");
-    }
-
-    return influxDB.queryApi.collectRows<{
-        name: string;
-        _measurement: string;
-        _time: string;
-        _value: boolean | null;
-    }>(
-        `
-from(bucket: "data")
-  |> range(start: -24h, stop: now())
-  |> filter(fn: (r) => r["_measurement"] == "controlScheduler" or r["_measurement"] == "controlLimit")
-  |> filter(fn: (r) => r["_field"] == "opModEnergize")
-  |> aggregateWindow(every: 5m, fn: last, createEmpty: true)
-  |> yield(name: "last")
-`,
-    );
+    // Align both reads to a whole hour inside raw retention. No window
+    // straddles the boundary, even when viewing hourly averages.
+    const split = new Date(Math.ceil(now / hour) * hour - 24 * hour);
+    const [older, recent] = await Promise.all([
+        read(historyBucket, start, split),
+        read(bucket, split, stop),
+    ]);
+    return older.concat(recent);
 }
 
 export function writeLoadWatts(loadWatts: number) {

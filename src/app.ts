@@ -1,3 +1,4 @@
+import { initializeHistory } from './helpers/influxdb.js';
 import express, { json, urlencoded } from 'express';
 import cors from 'cors';
 import redoc from 'redoc-express';
@@ -41,6 +42,7 @@ app.get(
 );
 
 RegisterRoutes(app);
+void initializeHistory();
 
 // the docker image will not contain `vite.config.ts`
 // specify the outDir inline

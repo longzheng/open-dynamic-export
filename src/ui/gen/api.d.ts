@@ -1806,6 +1806,30 @@ export interface components {
              */
             ID: number | null;
         };
+        PowerRow: {
+            /** Format: double */
+            _value: number;
+            _time: string;
+            type: string;
+            phase: string;
+        };
+        /** @enum {string} */
+        HistoryRange: "24h" | "7d" | "30d";
+        LimitRow_number_: {
+            control?: string;
+            /** Format: double */
+            _value: number;
+            _time: string;
+            _measurement: string;
+            name?: string;
+        };
+        LimitRow_boolean_: {
+            control?: string;
+            _value: boolean;
+            _time: string;
+            _measurement: string;
+            name?: string;
+        };
         DERControlBase: {
             /** Format: double */
             rampTms?: number;
@@ -2814,7 +2838,9 @@ export interface operations {
     };
     siteRealPower: {
         parameters: {
-            query?: never;
+            query?: {
+                range?: components["schemas"]["HistoryRange"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2827,20 +2853,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /** Format: double */
-                        _value: number;
-                        _time: string;
-                        type: string;
-                        phase: string;
-                    }[];
+                    "application/json": components["schemas"]["PowerRow"][];
                 };
             };
         };
     };
     derRealPower: {
         parameters: {
-            query?: never;
+            query?: {
+                range?: components["schemas"]["HistoryRange"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2853,20 +2875,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /** Format: double */
-                        _value: number;
-                        _time: string;
-                        type: string;
-                        phase: string;
-                    }[];
+                    "application/json": components["schemas"]["PowerRow"][];
                 };
             };
         };
     };
     loadRealPower: {
         parameters: {
-            query?: never;
+            query?: {
+                range?: components["schemas"]["HistoryRange"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2879,20 +2897,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /** Format: double */
-                        _value: number;
-                        _time: string;
-                        type: string;
-                        phase: string;
-                    }[];
+                    "application/json": components["schemas"]["PowerRow"][];
                 };
             };
         };
     };
     exportLimit: {
         parameters: {
-            query?: never;
+            query?: {
+                range?: components["schemas"]["HistoryRange"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2905,21 +2919,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        control: string;
-                        /** Format: double */
-                        _value: number;
-                        _time: string;
-                        _measurement: string;
-                        name: string;
-                    }[];
+                    "application/json": components["schemas"]["LimitRow_number_"][];
                 };
             };
         };
     };
     generationLimit: {
         parameters: {
-            query?: never;
+            query?: {
+                range?: components["schemas"]["HistoryRange"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2932,21 +2941,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        control: string;
-                        /** Format: double */
-                        _value: number;
-                        _time: string;
-                        _measurement: string;
-                        name: string;
-                    }[];
+                    "application/json": components["schemas"]["LimitRow_number_"][];
                 };
             };
         };
     };
     importLimit: {
         parameters: {
-            query?: never;
+            query?: {
+                range?: components["schemas"]["HistoryRange"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2959,21 +2963,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        control: string;
-                        /** Format: double */
-                        _value: number;
-                        _time: string;
-                        _measurement: string;
-                        name: string;
-                    }[];
+                    "application/json": components["schemas"]["LimitRow_number_"][];
                 };
             };
         };
     };
     loadLimit: {
         parameters: {
-            query?: never;
+            query?: {
+                range?: components["schemas"]["HistoryRange"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2986,21 +2985,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        control: string;
-                        /** Format: double */
-                        _value: number;
-                        _time: string;
-                        _measurement: string;
-                        name: string;
-                    }[];
+                    "application/json": components["schemas"]["LimitRow_number_"][];
                 };
             };
         };
     };
     connection: {
         parameters: {
-            query?: never;
+            query?: {
+                range?: components["schemas"]["HistoryRange"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3013,19 +3007,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        _value: boolean;
-                        _time: string;
-                        _measurement: string;
-                        name: string;
-                    }[];
+                    "application/json": components["schemas"]["LimitRow_boolean_"][];
                 };
             };
         };
     };
     energize: {
         parameters: {
-            query?: never;
+            query?: {
+                range?: components["schemas"]["HistoryRange"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3038,12 +3029,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        _value: boolean;
-                        _time: string;
-                        _measurement: string;
-                        name: string;
-                    }[];
+                    "application/json": components["schemas"]["LimitRow_boolean_"][];
                 };
             };
         };
