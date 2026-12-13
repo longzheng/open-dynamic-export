@@ -30,6 +30,12 @@ import { UsagePointBaseStatus } from '../models/usagePointBaseStatus.js';
 import { sanitizeRequestError } from '../../helpers/sanitizeRequestError.js';
 import { objectToXml } from './xml.js';
 
+// A rejected payload will not improve on retry. Keep other errors (including
+// authorization, missing usage points and rate limits) eligible for recovery.
+const rejectedReading = v.object({
+    response: v.object({ statusCode: v.picklist([400, 422]) }),
+});
+
 const MIN_INT16 = -32768;
 const MAX_INT16 = 32767;
 const DEFAULT_POWER_OF_TEN_MULTIPLIER = 0;
@@ -90,7 +96,8 @@ export abstract class MirrorUsagePointHelperBase<
     private mirrorMeterReadingsBuffer: CappedArrayStack<MirrorMeterReading> =
         new CappedArrayStack({ limit: 1000 });
     private cache?: ReturnType<typeof createReadingCache>;
-    private restored = false;
+    private restoreState: 'pending' | 'reading' | 'ready' = 'pending';
+    private saving?: Promise<void>;
     private posting = false;
     private postRateSeconds: number = defaultPollPushRates.mirrorUsagePointPush;
     private abortController: AbortController;
@@ -272,32 +279,55 @@ export abstract class MirrorUsagePointHelperBase<
     }
 
     public async mirrorMeterReadingsPost() {
-        if (this.state.type === 'stopped' || this.posting || !this.cache)
-            return;
-        this.posting = true;
-        try {
-            await this.reportReadings(this.cache);
-        } finally {
-            this.posting = false;
-            this.queueMirrorMeterReadingPost();
-        }
-    }
+        const cache = this.cache;
+        if (this.state.type === 'stopped' || !cache) return;
 
-    private async reportReadings(cache: ReturnType<typeof createReadingCache>) {
-        if (!this.restored) {
+        // Collect on UTC boundaries even if a previous POST is still in flight.
+        this.queueMirrorMeterReadingPost();
+        const readings = this.collectReadings();
+        this.mirrorMeterReadingsBuffer.push(...readings);
+
+        if (this.restoreState === 'reading') return;
+        let needsSave = readings.length > 0;
+        if (this.restoreState === 'pending') {
+            this.restoreState = 'reading';
             try {
                 const saved = await cache.get();
-                if (saved) this.mirrorMeterReadingsBuffer.push(...saved);
+                const collected = this.mirrorMeterReadingsBuffer.get();
+                needsSave = collected.length > 0;
+                if (saved) {
+                    this.mirrorMeterReadingsBuffer.clear();
+                    this.mirrorMeterReadingsBuffer.push(...saved, ...collected);
+                }
+                this.restoreState = 'ready';
             } catch (error) {
+                // Keep collecting in memory. A failed read must never cause a
+                // subsequent snapshot to replace an unseen backlog.
+                this.restoreState = 'pending';
                 this.logger.warn(
                     { error },
-                    'Failed to restore MirrorMeterReadings',
+                    'Failed to restore MirrorMeterReadings, retrying next interval',
                 );
+                return;
             }
-            this.restored = true;
             if (this.abortController.signal.aborted) return;
         }
 
+        if (needsSave) {
+            this.saving = this.saveReadings(cache);
+            await this.saving;
+        }
+        if (this.posting || this.abortController.signal.aborted) return;
+        this.posting = true;
+        try {
+            await this.initMirrorUsagePoint();
+            if (this.state.type === 'ready') await this.flushReadings(cache);
+        } finally {
+            this.posting = false;
+        }
+    }
+
+    private collectReadings(): MirrorMeterReading[] {
         const interval = this.getCurrentIntervalRange();
         const samples = this.getSamplesForCompletedIntervalsAndClear({
             currentIntervalStart: interval.start,
@@ -306,90 +336,95 @@ export abstract class MirrorUsagePointHelperBase<
         // we only want to post if we have samples
         // without samples, the reading values min/max will be infinity
         // we won't know what reading types we have
-        if (samples.length > 0) {
-            const readingTimePeriod = getReadingTimePeriod({
-                samples,
-                currentIntervalStart: interval.start,
-                intervalSeconds: interval.intervalSeconds,
-            });
+        if (!samples.length) return [];
+        const readingTimePeriod = getReadingTimePeriod({
+            samples,
+            currentIntervalStart: interval.start,
+            intervalSeconds: interval.intervalSeconds,
+        });
 
-            const reading = this.getReadingFromSamples(samples);
-            const mirrorMeterReadings = this.getReadingValues({
-                reading,
-            });
+        const reading = this.getReadingFromSamples(samples);
+        const mirrorMeterReadings = this.getReadingValues({
+            reading,
+        });
 
-            const mirrorMeterReadingDefinitions = this.getReadingDefinitions();
+        const mirrorMeterReadingDefinitions = this.getReadingDefinitions();
 
-            const readings = objectEntriesWithType(mirrorMeterReadings)
-                .map(([key, value]): MirrorMeterReading | null => {
-                    // don't post null reading values
-                    if (value === null) {
-                        return null;
-                    }
+        return objectEntriesWithType(mirrorMeterReadings)
+            .map(([key, value]): MirrorMeterReading | null => {
+                // don't post null reading values
+                if (value === null) {
+                    return null;
+                }
 
-                    const readingDefinition =
-                        mirrorMeterReadingDefinitions[key];
-                    const scaledReadingValue = scaleReadingValueToInt16({
-                        value,
-                    });
+                const readingDefinition = mirrorMeterReadingDefinitions[key];
+                const scaledReadingValue = scaleReadingValueToInt16({
+                    value,
+                });
 
-                    return {
-                        mRID: this.getReadingMrid(key),
-                        description: readingDefinition.description,
-                        lastUpdateTime: interval.start,
-                        nextUpdateTime: interval.end,
-                        Reading: {
-                            value: scaledReadingValue.value,
+                return {
+                    mRID: this.getReadingMrid(key),
+                    description: readingDefinition.description,
+                    lastUpdateTime: interval.start,
+                    nextUpdateTime: interval.end,
+                    Reading: {
+                        value: scaledReadingValue.value,
 
-                            timePeriod: readingTimePeriod,
-                        },
-                        ReadingType: {
-                            ...readingDefinition.ReadingType,
-                            powerOfTenMultiplier:
-                                scaledReadingValue.powerOfTenMultiplier,
-                        },
-                    };
-                })
-                .filter((reading) => reading !== null);
-
-            // Save the whole interval before the first request, including readings
-            // we may never reach if the coordinator stops during a POST.
-            this.mirrorMeterReadingsBuffer.push(...readings);
-            await this.saveReadings(cache);
-        }
-
-        if (this.abortController.signal.aborted) return;
-        await this.initMirrorUsagePoint();
-        if (this.state.type !== 'ready') return;
-
-        await this.flushReadings(cache);
+                        timePeriod: readingTimePeriod,
+                    },
+                    ReadingType: {
+                        ...readingDefinition.ReadingType,
+                        powerOfTenMultiplier:
+                            scaledReadingValue.powerOfTenMultiplier,
+                    },
+                };
+            })
+            .filter((reading) => reading !== null);
     }
 
     private async flushReadings(cache: ReturnType<typeof createReadingCache>) {
         const pending = this.mirrorMeterReadingsBuffer.get();
-        const before = pending.length;
-        while (pending[0]) {
+        let changed = false;
+        while (pending.length) {
+            // A tick can append readings during a POST. Wait for their snapshot
+            // before sending them, without starting another sender.
+            await this.saving;
+            if (this.abortController.signal.aborted) return;
+            const reading = pending[0]!;
             try {
                 await this.postMirrorMeterReading({
-                    mirrorMeterReading: pending[0],
+                    mirrorMeterReading: reading,
                 });
-                if (this.abortController.signal.aborted) return;
-                pending.shift();
             } catch (error) {
-                if (this.abortController.signal.aborted) return;
-                this.logger.debug(
-                    sanitizeRequestError(error),
-                    'Failed to post MirrorMeterReading',
+                if (this.state.type === 'stopped') return;
+                if (!v.is(rejectedReading, error)) {
+                    this.logger.debug(
+                        sanitizeRequestError(error),
+                        'Failed to post MirrorMeterReading',
+                    );
+                    // Energex may delete a usage point. Recreate it once per failed batch.
+                    this.state = { type: 'none' };
+                    break;
+                }
+                this.logger.warn(
+                    {
+                        mRID: reading.mRID,
+                        statusCode: error.response.statusCode,
+                    },
+                    'Discarding rejected MirrorMeterReading',
                 );
-                // Energex may delete a usage point. Recreate it once, without
-                // attempting every other reading against an unavailable server.
-                this.state = { type: 'none' };
-                break;
+            }
+
+            // Overflow during a slow POST may already have evicted this item.
+            if (pending[0] === reading) {
+                pending.shift();
+                changed = true;
             }
         }
 
-        if (pending.length !== before) await this.saveReadings(cache);
-        if (pending.length) await this.initMirrorUsagePoint();
+        if (this.state.type === 'stopped') return;
+        if (changed) await this.saveReadings(cache);
+        if (this.state.type === 'none') await this.initMirrorUsagePoint();
     }
 
     private async saveReadings(cache: ReturnType<typeof createReadingCache>) {

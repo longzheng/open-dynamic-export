@@ -18,19 +18,27 @@ export function createFileCache<T>({
 
     async function get(): Promise<T | null> {
         await pendingWrites.get(cachePath);
-        const cachedFile = await (async () => {
-            try {
-                return await readFile(cachePath, 'utf8');
-            } catch {
+        let json: string;
+        try {
+            json = await readFile(cachePath, 'utf8');
+        } catch (error) {
+            if (
+                error instanceof Error &&
+                'code' in error &&
+                error.code === 'ENOENT'
+            )
                 return null;
-            }
-        })();
-
-        if (!cachedFile) {
-            return null;
+            throw error;
         }
 
-        const result = v.safeParse(schema, JSON.parse(cachedFile));
+        let data: unknown;
+        try {
+            data = JSON.parse(json);
+        } catch (error) {
+            pinoLogger.warn({ error }, 'Invalid cache JSON');
+            return null;
+        }
+        const result = v.safeParse(schema, data);
 
         if (!result.success) {
             pinoLogger.warn({
