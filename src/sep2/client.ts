@@ -30,7 +30,13 @@ export type SEP2RequestOptions = {
 };
 
 export type SEP2PostOptions = SEP2RequestOptions & {
-    retry?: 'idempotent' | { until: Date; eventStarted?: boolean };
+    retry?:
+        | 'idempotent'
+        | {
+              until: Date;
+              eventStarted?: boolean;
+              onRetry?: (nextAttempt: Date) => Promise<void>;
+          };
 };
 
 // the server responds with 403 Forbidden when our certificate may no longer
@@ -160,16 +166,21 @@ export class SEP2Client extends EventEmitter<SEP2ClientEvents> {
                 limit: retryUntil === undefined ? 5 : Infinity,
                 methods: ['GET', 'POST', 'PUT'],
                 statusCodes,
-                calculateDelay: ({ attemptCount, retryAfter }) => {
+                calculateDelay: async ({ attemptCount, retryAfter }) => {
                     // CSIP-AUS v1.2 §8.2 recommends at least ten seconds between attempts.
                     const base = retryUntil === undefined ? 100 : 5_000;
                     const backoff = Math.min(2 ** attemptCount * base, 30_000);
                     const delay = Math.max(backoff, retryAfter ?? 0);
                     const delayWithJitter = delay * (1 + Math.random() * 0.2);
-                    return retryUntil !== undefined &&
-                        Date.now() + delayWithJitter >= retryUntil
+                    if (typeof retry !== 'object') return delayWithJitter;
+                    const nextAttempt = new Date(
+                        Date.now() + Math.ceil(delayWithJitter),
+                    );
+                    if (nextAttempt >= retry.until) return 0;
+                    await retry.onRetry?.(nextAttempt);
+                    return Date.now() >= retry.until.getTime()
                         ? 0
-                        : delayWithJitter;
+                        : Math.max(1, nextAttempt.getTime() - Date.now());
                 },
             },
         });

@@ -50,11 +50,11 @@ The `nmi` is not required for Energex/Ergon Energy/Energy Queensland.
 
 ### Control response delivery
 
-Keep `CONFIG_DIR` writable and persistent across restarts. Before sending a requested control response, the client saves it in `cache_derControlResponses.json`. If the file cannot be written, the client logs a warning and still attempts delivery.
+Keep `CONFIG_DIR` writable and persistent across restarts. Before sending a requested control response, the client saves it in `cache_derControlResponses_<scope>.json`. Each combination of server, device certificate and NMI has its own file. If the file cannot be written, the client logs a warning and still attempts delivery.
 
 On restart, the client retries pending responses for the same server, device certificate and NMI using the original timestamp and reply address. This does not reactivate scheduled controls. If the server accepted a response just before a crash, it may receive a duplicate.
 
-The client attempts delivery immediately. It retries transient failures with exponential backoff and jitter for up to five minutes from the status change. For `EventStarted`, the retry window ends at the effective event end, following Energex guidance. A restart does not extend either window.
+The client attempts delivery immediately. It retries transient failures with exponential backoff and jitter for up to five minutes from the status change. For `EventStarted`, the retry window ends at the effective event end, following Energex guidance. A restart preserves the next retry time, including any server-specified `Retry-After` delay, and does not extend either window. The client remembers the last 1,000 successful, expired or permanently failed responses across restarts so repeated polls cannot start a fresh retry window for those responses.
 
 ## Fixed limit
 

@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { http, HttpResponse } from 'msw';
+import { setupServer } from 'msw/node';
 import { afterAll, beforeEach, expect, it, vi } from 'vitest';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { mockCert, mockKey } from '../../../tests/sep2/cert.js';
@@ -13,13 +16,16 @@ const dir = await vi.hoisted(async () => {
 });
 vi.mock('../../helpers/env.js', () => ({ env: { CONFIG_DIR: dir } }));
 
-const path = `${dir}/cache_derControlResponses.json`;
 const client = new SEP2Client({
     host: 'https://example.com',
     cert: mockCert,
     key: mockKey,
     pen: '12345',
 });
+const scope = createHash('sha256')
+    .update(JSON.stringify([client.host, client.lfdi, null]))
+    .digest('hex');
+const path = `${dir}/cache_derControlResponses_${scope}.json`;
 const post = vi.spyOn(client, 'post');
 const received = {
     replyToHref: '/responses/42',
@@ -34,7 +40,7 @@ beforeEach(async () => {
 afterAll(async () => rm(dir, { recursive: true, force: true }));
 
 it('writes before POST, restores the same payload and deadline, and clears acknowledged responses', async () => {
-    const first = new DerControlResponseHelper(client, 'site');
+    const first = new DerControlResponseHelper(client);
     const pending = Promise.withResolvers<never>();
     post.mockReturnValueOnce(pending.promise);
     const sending = first.respondDerControl(received);
@@ -48,23 +54,27 @@ it('writes before POST, restores the same payload and deadline, and clears ackno
     await sending;
 
     const other = new DerControlResponseHelper(client, 'another site');
-    await other.ready;
-    expect(post).toHaveBeenCalledTimes(1);
+    await other.respondDerControl(received);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(await readFile(path, 'utf8')).toContain(received.replyToHref);
+    post.mockClear();
     other.destroy();
 
-    const restarted = new DerControlResponseHelper(client, 'site');
+    const restarted = new DerControlResponseHelper(client);
     await restarted.respondDerControl(received);
-    expect(post).toHaveBeenCalledTimes(2);
-    expect(post).toHaveBeenLastCalledWith(
-        href,
-        xml,
-        expect.objectContaining({ retry: options?.retry }),
-    );
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0]?.slice(0, 2)).toEqual([href, xml]);
+    expect(post.mock.calls[0]?.[2]?.retry).toMatchObject({
+        until:
+            typeof options?.retry === 'object'
+                ? options.retry.until
+                : undefined,
+    });
     await vi.waitFor(async () =>
         expect(await readFile(path, 'utf8')).toContain('"pending":[]'),
     );
     await restarted.respondDerControl(received);
-    expect(post).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenCalledTimes(1);
     restarted.destroy();
 });
 
@@ -96,20 +106,25 @@ it('prunes expired starts and keeps concurrent status changes distinct', async (
     await restarted.ready;
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0]?.[1]).toContain('<status>1</status>');
+    await restarted.respondDerControl(start);
+    expect(post).toHaveBeenCalledTimes(1);
     await vi.waitFor(async () =>
         expect(await readFile(path, 'utf8')).toContain('"pending":[]'),
     );
     restarted.destroy();
 });
 
-it('recovers from corrupt JSON and does not treat rejection as success', async () => {
+it('recovers from corrupt JSON and keeps exhausted responses terminal across polls and restarts', async () => {
     await writeFile(path, '{');
     const helper = new DerControlResponseHelper(client);
     post.mockRejectedValueOnce(new Error('rejected'));
     await helper.respondDerControl(received);
     await helper.respondDerControl(received);
-    expect(post).toHaveBeenCalledTimes(2);
     helper.destroy();
+    const restarted = new DerControlResponseHelper(client);
+    await restarted.respondDerControl(received);
+    expect(post).toHaveBeenCalledTimes(1);
+    restarted.destroy();
 });
 
 it('still delivers when storage is unavailable and skips unrequested responses', async () => {
@@ -132,5 +147,75 @@ it('still delivers when storage is unavailable and skips unrequested responses',
     } finally {
         helper.destroy();
         await rm(path, { recursive: true });
+    }
+});
+
+it.each([true, false])(
+    'preserves an accepted response on immediate shutdown (ready = %s)',
+    async (ready) => {
+        const first = new DerControlResponseHelper(client);
+        if (ready) await first.ready;
+        const sending = first.respondDerControl({
+            ...received,
+            status: ResponseStatus.EventCompleted,
+        });
+        first.destroy();
+        const restarted = new DerControlResponseHelper(client);
+        await Promise.all([sending, restarted.ready]);
+        expect(post).toHaveBeenCalledTimes(1);
+        expect(post.mock.calls[0]?.[1]).toContain('<status>3</status>');
+        expect(post.mock.calls[0]?.[2]?.signal?.aborted).toBe(false);
+        await vi.waitFor(async () =>
+            expect(await readFile(path, 'utf8')).toContain('"pending":[]'),
+        );
+        restarted.destroy();
+    },
+);
+
+it('honours a 429 Retry-After across a coordinator restart', async () => {
+    const attempts: number[] = [];
+    const server = setupServer(
+        http.post(client.host + received.replyToHref, () => {
+            attempts.push(Date.now());
+            return attempts.length === 1
+                ? new HttpResponse(null, {
+                      status: 429,
+                      headers: { 'Retry-After': '120' },
+                  })
+                : new HttpResponse(null, { status: 201 });
+        }),
+    );
+    server.listen({ onUnhandledFrame: 'error' });
+    vi.useFakeTimers();
+    const live = new SEP2Client({
+        host: client.host,
+        cert: mockCert,
+        key: mockKey,
+        pen: '12345',
+    });
+    const first = new DerControlResponseHelper(live);
+    let restarted: DerControlResponseHelper | undefined;
+    try {
+        const sending = first.respondDerControl(received);
+        await vi.waitFor(async () =>
+            expect(await readFile(path, 'utf8')).toContain('"nextAttempt"'),
+        );
+        first.destroy();
+        await sending;
+        restarted = new DerControlResponseHelper(live);
+        await restarted.ready;
+        await vi.advanceTimersByTimeAsync(119_000);
+        expect(attempts).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(26_000);
+        expect(attempts).toHaveLength(2);
+        expect(attempts[1]! - attempts[0]!).toBeGreaterThanOrEqual(120_000);
+        await vi.waitFor(async () =>
+            expect(await readFile(path, 'utf8')).toContain('"pending":[]'),
+        );
+    } finally {
+        first.destroy();
+        restarted?.destroy();
+        server.close();
+        vi.useRealTimers();
     }
 });
