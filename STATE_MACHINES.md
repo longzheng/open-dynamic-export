@@ -59,7 +59,7 @@ A run guard identifies one attempt. Check it after an await or synchronous event
 
 - [Modbus](src/connections/modbus/connection/base.ts) already shares the connecting promise between disconnected and connected. The connection pool is keyed by endpoint. Closing a shared connection permits a later reconnect.
 - [SunSpec discovery](src/connections/sunspec/connection/base.ts) already tracks notCached, caching and cached. [Powerwall authentication](src/connections/powerwall2/client.ts) tracks none, fetching and cached, with one refresh on an unauthorized request.
-- Device model caches, including the five-second SunSpec status cache, store observations. SMA waits for its first control model. Meter location, fixed limits, tariff windows, battery adjustment and limit selection derive decisions from inputs. Preserve their existing guards and avoid a second mutable copy of the decision.
+- Device model caches, including the five-second SunSpec status cache, store observations. SMA waits for its first control model. Meter location, fixed limits, battery adjustment and limit selection derive decisions from inputs. Preserve their existing guards and avoid a second mutable copy of the decision.
 - MQTT transport reconnects, HTTP retry scheduling, query fetching and route navigation are owned by their libraries. The app owns the data and lifecycle transitions above.
 
 ## Verification

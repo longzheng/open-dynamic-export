@@ -337,7 +337,6 @@ const limitSources = {
     csipAus: 'CSIP-AUS',
     fixed: 'Fixed limit',
     mqtt: 'MQTT',
-    twoWayTariff: 'Two-way tariff',
     negativeFeedIn: 'Negative feed-in',
     batteryChargeBuffer: 'Battery charge buffer',
     defaultDerControl: 'Default DER control',

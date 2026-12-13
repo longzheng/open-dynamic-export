@@ -169,7 +169,6 @@ it('waits for a saved default before dispatch and never replays cached events', 
             csipAus,
             fixed: null,
             mqtt: null,
-            twoWayTariff: null,
             negativeFeedIn: null,
         },
         publish: {
@@ -330,7 +329,6 @@ it.each([
                 csipAus,
                 fixed: null,
                 mqtt: null,
-                twoWayTariff: null,
                 negativeFeedIn: null,
             },
             publish: {

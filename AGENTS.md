@@ -4,7 +4,6 @@ This repository is a full-stack Node.js/TypeScript application for dynamic expor
 
 - CSIP-AUS / SEP2 / IEEE 2030.5 dynamic export control
 - Fixed and zero-export limits
-- Two-way tariff export limitation
 - Negative feed-in export limitation via Amber
 - Site-level monitoring, coordinated control, and optional telemetry publishing/logging
 
@@ -81,7 +80,6 @@ See [Runtime state machines](STATE_MACHINES.md) for transition owners, timer sem
 - CSIP-AUS setpoints
 - MQTT setpoints
 - Amber negative feed-in setpoints
-- Two-way tariff setpoints for `ausgridEA029` and `sapnRELE2W`
 - `src/coordinator/helpers/inverterController.ts` merges those inputs into an active control limit and applies final inverter configuration
 - `battery.chargeBufferWatts` is handled in the inverter controller as an additional export-limit floor for battery charging, not as a standalone setpoint module
 - `src/coordinator/helpers/publish.ts` can publish the active control limit to MQTT

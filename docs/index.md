@@ -21,8 +21,8 @@ features:
       details: Certified CSIP-AUS/SEP2 client for Australian DNSP dynamic connections
     - title: Fixed/zero export
       details: Load-following export control
-    - title: Two-way tarrifs/negative feed-in
-      details: Curtail export based on fixed schedules or dynamic pricing
+    - title: Negative feed-in
+      details: Limit export when Amber charges for feed-in
 ---
 
 <div class="img-dashboard">

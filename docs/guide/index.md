@@ -6,7 +6,6 @@ _Open Dynamic Export_ is a Node/TypeScript project implementing dynamic export c
 
 - dynamic connection requirements (CSIP-AUS/SEP2/IEEE 2030.5) of various Australian energy distributors (DNSPs)
 - fixed/zero export limitations (e.g. 1.5kW export limit)
-- two-way tariffs (e.g.time based) export limitation
 - negative feed-in (e.g. Amber) export limitation
 
 ## Architecture
@@ -18,17 +17,15 @@ flowchart LR
     M["Site meter"]
 
     CSIP-AUS --> DC
-    DC & F & T & NFI & MQTTL --> ODE
+    DC & F & NFI & MQTTL --> ODE
     Configuration --> F
     A["Amber API"] --> NFI
-    R["Tariff rules"] --> T
     ODE <--> SunSpec & Modbus & HTTP & Proprietary & MQTT
     Protocols <--> I & M
 
     subgraph Setpoints
     DC["Dynamic exports"]
     F["Fixed/zero export"]
-    T["Two-way tariffs"]
     NFI["Negative feed-in"]
     MQTTL["MQTT"]
     end

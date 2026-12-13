@@ -187,12 +187,7 @@ type SiteSample = {
     frequency: number | null;
 };
 
-type Setpoint =
-    | 'csipAus'
-    | 'fixed'
-    | 'negativeFeedIn'
-    | 'twoWayTariff'
-    | 'mqtt';
+type Setpoint = 'csipAus' | 'fixed' | 'negativeFeedIn' | 'mqtt';
 
 type ControlLimitsBySetpoint = Record<Setpoint, InverterControlLimit | null>;
 
