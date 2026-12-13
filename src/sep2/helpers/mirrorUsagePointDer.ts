@@ -440,8 +440,6 @@ export class MirrorUsagePointDerHelper extends MirrorUsagePointHelperBase<
     DerReading,
     DerMirrorMeterReadingKeys
 > {
-    protected roleFlags =
-        RoleFlagsType.isDER | RoleFlagsType.isMirror | RoleFlagsType.isSubmeter;
     protected description = 'DER measurement';
     protected logger = pinoLogger.child({
         module: 'MirrorUsagePointDerHelper',
@@ -452,7 +450,12 @@ export class MirrorUsagePointDerHelper extends MirrorUsagePointHelperBase<
     >;
 
     constructor(options: { client: SEP2Client; nmi?: string }) {
-        super(options);
+        super(
+            options,
+            RoleFlagsType.isDER |
+                RoleFlagsType.isMirror |
+                RoleFlagsType.isSubmeter,
+        );
 
         this.mirrorMeterReadingMrids = objectFromEntriesWithType(
             objectEntriesWithType(mirrorMeterReadingDefinitions).map(

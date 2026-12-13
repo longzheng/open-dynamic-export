@@ -440,8 +440,6 @@ export class MirrorUsagePointSiteHelper extends MirrorUsagePointHelperBase<
     SiteReading,
     SiteMirrorMeterReadingKeys
 > {
-    protected roleFlags =
-        RoleFlagsType.isPremisesAggregationPoint | RoleFlagsType.isMirror;
     protected description = 'Site measurement';
     protected logger = pinoLogger.child({
         module: 'MirrorUsagePointSiteHelper',
@@ -452,7 +450,10 @@ export class MirrorUsagePointSiteHelper extends MirrorUsagePointHelperBase<
     >;
 
     constructor(options: { client: SEP2Client; nmi?: string }) {
-        super(options);
+        super(
+            options,
+            RoleFlagsType.isPremisesAggregationPoint | RoleFlagsType.isMirror,
+        );
 
         this.mirrorMeterReadingMrids = objectFromEntriesWithType(
             objectEntriesWithType(mirrorMeterReadingDefinitions).map(

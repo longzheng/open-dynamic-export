@@ -67,7 +67,14 @@ function createReadingCache(
         .digest('hex');
     return createFileCache({
         filename: `mirrorReadings_${scope}`,
-        schema: v.array(mirrorMeterReadingSchema),
+        schema: v.union([
+            v.object({
+                postRateSeconds: v.pipe(v.number(), v.integer(), v.minValue(1)),
+                readings: v.array(mirrorMeterReadingSchema),
+            }),
+            // Queue snapshots written before the post rate was stored.
+            v.array(mirrorMeterReadingSchema),
+        ]),
     });
 }
 
@@ -77,7 +84,6 @@ export abstract class MirrorUsagePointHelperBase<
     MirrorMeterReadingKeys extends string,
 > {
     protected client: SEP2Client;
-    private readonly nmi?: string;
     protected mirrorUsagePointListHref: string | null = null;
     protected state:
         | {
@@ -90,28 +96,42 @@ export abstract class MirrorUsagePointHelperBase<
     private endDevice: EndDevice | null = null;
     protected samples: Sample[] = [];
     protected abstract description: string;
-    protected abstract roleFlags: RoleFlagsType;
     private readonly reporting = new ScheduledTask();
     protected abstract logger: Logger;
     private mirrorMeterReadingsBuffer: CappedArrayStack<MirrorMeterReading> =
         new CappedArrayStack({ limit: 1000 });
-    private cache?: ReturnType<typeof createReadingCache>;
-    private restoreState: 'pending' | 'reading' | 'ready' = 'pending';
+    private readonly cache: ReturnType<typeof createReadingCache>;
+    private restored = false;
+    private readFailures = 0;
+    private restoring: Promise<void> | undefined;
+    private dirty = false;
     private saving?: Promise<void>;
     private posting = false;
+    private hasLiveRate = false;
     private postRateSeconds: number = defaultPollPushRates.mirrorUsagePointPush;
     private abortController: AbortController;
 
-    constructor({ client, nmi }: { client: SEP2Client; nmi?: string }) {
-        this.nmi = nmi;
+    constructor(
+        { client, nmi }: { client: SEP2Client; nmi?: string },
+        protected readonly roleFlags: RoleFlagsType,
+    ) {
         this.client = client;
         this.abortController = this.reporting.controller;
+        // The direct client knows its certificate identity before discovery.
+        this.cache = createReadingCache(
+            client.host,
+            client.lfdi,
+            client.generateUsagePointMrid(client.lfdi, roleFlags),
+            nmi,
+        );
+        this.queueMirrorMeterReadingPost();
+        this.restoring = this.restoreReadings();
     }
 
     public async setEndDevice({ endDevice }: { endDevice: EndDevice }) {
-        if (this.endDevice && this.endDevice.lFDI !== endDevice.lFDI) {
+        if (endDevice.lFDI?.toUpperCase() !== this.client.lfdi) {
             throw new Error(
-                'MirrorUsagePoint EndDevice LFDI cannot be changed',
+                'MirrorUsagePoint EndDevice LFDI must match the client certificate',
             );
         }
 
@@ -131,10 +151,10 @@ export abstract class MirrorUsagePointHelperBase<
 
         await this.initMirrorUsagePoint();
 
-        this.updateMirrorUsagePointPostRate({ mirrorUsagePoints });
+        await this.updateMirrorUsagePointPostRate({ mirrorUsagePoints });
     }
 
-    private updateMirrorUsagePointPostRate({
+    private async updateMirrorUsagePointPostRate({
         mirrorUsagePoints,
     }: {
         mirrorUsagePoints: MirrorUsagePoint[];
@@ -161,11 +181,20 @@ export abstract class MirrorUsagePointHelperBase<
                 'Updating MirrorUsagePoint postRate',
             );
             mirrorUsagePoint.postRate = serverMirrorUsagePoint.postRate;
-            this.postRateSeconds =
-                mirrorUsagePoint.postRate ??
-                defaultPollPushRates.mirrorUsagePointPush;
-            this.queueMirrorMeterReadingPost();
+            await this.setLiveRate(mirrorUsagePoint.postRate);
         }
+    }
+
+    private async setLiveRate(rate: number | null | undefined) {
+        await this.restoring;
+        if (this.abortController.signal.aborted) return;
+        this.hasLiveRate = true;
+        const seconds = rate ?? defaultPollPushRates.mirrorUsagePointPush;
+        if (seconds === this.postRateSeconds) return;
+        this.postRateSeconds = seconds;
+        this.dirty = true;
+        this.queueMirrorMeterReadingPost();
+        await this.saveReadings();
     }
 
     private async initMirrorUsagePoint() {
@@ -199,13 +228,6 @@ export abstract class MirrorUsagePointHelperBase<
             mirrorMeterReading: this.getMirrorMeterReadingsWithReadingType(),
         };
 
-        this.cache ??= createReadingCache(
-            this.client.host,
-            deviceLFDI,
-            mirrorUsagePoint.mRID,
-            this.nmi,
-        );
-
         this.logger.debug({ mirrorUsagePoint }, 'Creating MirrorUsagePoint');
 
         // set up MirrorUsagePoint with MirrorMeterReading definitions
@@ -226,10 +248,7 @@ export abstract class MirrorUsagePointHelperBase<
                 mirrorUsagePoint: createdMirrorUsagePoint,
             };
 
-            this.postRateSeconds =
-                createdMirrorUsagePoint.postRate ??
-                defaultPollPushRates.mirrorUsagePointPush;
-            this.queueMirrorMeterReadingPost();
+            await this.setLiveRate(createdMirrorUsagePoint.postRate);
         } catch (error) {
             if (this.abortController.signal.aborted) return;
             this.logger.debug(
@@ -278,50 +297,65 @@ export abstract class MirrorUsagePointHelperBase<
         };
     }
 
-    public async mirrorMeterReadingsPost() {
-        const cache = this.cache;
-        if (this.state.type === 'stopped' || !cache) return;
+    private async restoreReadings() {
+        try {
+            const snapshot = await this.cache.get();
+            if (this.abortController.signal.aborted) return;
+            if (snapshot) {
+                const saved = Array.isArray(snapshot)
+                    ? snapshot
+                    : snapshot.readings;
+                const collected = this.mirrorMeterReadingsBuffer.get();
+                this.mirrorMeterReadingsBuffer.clear();
+                this.mirrorMeterReadingsBuffer.push(...saved, ...collected);
+                if (
+                    !Array.isArray(snapshot) &&
+                    snapshot.postRateSeconds !== this.postRateSeconds
+                ) {
+                    if (this.hasLiveRate) {
+                        // A late disk recovery must not supersede discovery.
+                        this.dirty = true;
+                    } else {
+                        this.postRateSeconds = snapshot.postRateSeconds;
+                        this.queueMirrorMeterReadingPost();
+                    }
+                }
+            }
+            this.restored = true;
+            this.readFailures = 0;
+        } catch (error) {
+            this.readFailures++;
+            this.logger.warn(
+                { error },
+                'Failed to restore MirrorMeterReadings, retrying next interval',
+            );
+        }
+    }
 
-        // Collect on UTC boundaries even if a previous POST is still in flight.
+    public async mirrorMeterReadingsPost() {
+        if (this.state.type === 'stopped') return;
         this.queueMirrorMeterReadingPost();
         const readings = this.collectReadings();
-        this.mirrorMeterReadingsBuffer.push(...readings);
-
-        if (this.restoreState === 'reading') return;
-        let needsSave = readings.length > 0;
-        if (this.restoreState === 'pending') {
-            this.restoreState = 'reading';
-            try {
-                const saved = await cache.get();
-                const collected = this.mirrorMeterReadingsBuffer.get();
-                needsSave = collected.length > 0;
-                if (saved) {
-                    this.mirrorMeterReadingsBuffer.clear();
-                    this.mirrorMeterReadingsBuffer.push(...saved, ...collected);
-                }
-                this.restoreState = 'ready';
-            } catch (error) {
-                // Keep collecting in memory. A failed read must never cause a
-                // subsequent snapshot to replace an unseen backlog.
-                this.restoreState = 'pending';
-                this.logger.warn(
-                    { error },
-                    'Failed to restore MirrorMeterReadings, retrying next interval',
-                );
-                return;
-            }
-            if (this.abortController.signal.aborted) return;
+        if (readings.length) {
+            this.mirrorMeterReadingsBuffer.push(...readings);
+            this.dirty = true;
         }
 
-        if (needsSave) {
-            this.saving = this.saveReadings(cache);
-            await this.saving;
+        // Never replace the live queue under an active sender. After a second
+        // read failure, send from memory while leaving the disk file untouched.
+        if (!this.restored) {
+            if (this.posting) return;
+            this.restoring ??= this.restoreReadings();
+            await this.restoring;
+            this.restoring = undefined;
+            if (this.readFailures === 1) return;
         }
+        await this.saveReadings();
         if (this.posting || this.abortController.signal.aborted) return;
         this.posting = true;
         try {
             await this.initMirrorUsagePoint();
-            if (this.state.type === 'ready') await this.flushReadings(cache);
+            if (this.state.type === 'ready') await this.flushReadings();
         } finally {
             this.posting = false;
         }
@@ -382,8 +416,9 @@ export abstract class MirrorUsagePointHelperBase<
             .filter((reading) => reading !== null);
     }
 
-    private async flushReadings(cache: ReturnType<typeof createReadingCache>) {
+    private async flushReadings() {
         const pending = this.mirrorMeterReadingsBuffer.get();
+
         let changed = false;
         while (pending.length) {
             // A tick can append readings during a POST. Wait for their snapshot
@@ -419,23 +454,39 @@ export abstract class MirrorUsagePointHelperBase<
             if (pending[0] === reading) {
                 pending.shift();
                 changed = true;
+                this.dirty = true;
             }
         }
 
         if (this.state.type === 'stopped') return;
-        if (changed) await this.saveReadings(cache);
+        if (changed) await this.saveReadings();
         if (this.state.type === 'none') await this.initMirrorUsagePoint();
     }
 
-    private async saveReadings(cache: ReturnType<typeof createReadingCache>) {
-        try {
-            await cache.set(this.mirrorMeterReadingsBuffer.get());
-        } catch (error) {
-            this.logger.warn(
-                { error },
-                'Failed to save MirrorMeterReadings, continuing in memory',
-            );
+    private saveReadings() {
+        if (
+            !this.restored ||
+            !this.dirty ||
+            this.abortController.signal.aborted
+        ) {
+            return this.saving;
         }
+        // Clear before the await so later mutations remain dirty. A failed
+        // snapshot must be retried even if no new samples arrive.
+        this.dirty = false;
+        this.saving = this.cache
+            .set({
+                postRateSeconds: this.postRateSeconds,
+                readings: this.mirrorMeterReadingsBuffer.get(),
+            })
+            .catch((error: unknown) => {
+                this.dirty = true;
+                this.logger.warn(
+                    { error },
+                    'Failed to save MirrorMeterReadings, continuing in memory',
+                );
+            });
+        return this.saving;
     }
 
     private queueMirrorMeterReadingPost() {

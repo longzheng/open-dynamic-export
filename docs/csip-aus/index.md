@@ -64,12 +64,14 @@ A free device certificate for Energex/Ergon Energy (Queensland) can be obtained 
 
 ## Telemetry during outages
 
-The gateway saves completed site and DER meter readings in separate `cache_mirrorReadings_*.json` files under `CONFIG_DIR` before posting them. Keep this directory writable and persistent across restarts. If a write fails, the gateway logs a warning and continues with the in-memory queue.
+The gateway saves completed site and DER meter readings in separate `cache_mirrorReadings_*.json` files under `CONFIG_DIR` before posting them. Keep this directory writable and persistent across restarts. If a write fails, the gateway continues reporting from memory and retries the write at the next tick, even if no new samples arrive.
 
 Each queue holds up to 1,000 individual readings. One reporting interval can produce several readings. When full, the queue drops the oldest readings first. The gateway records each reporting interval even while an earlier request is in flight. A single sender retries pending readings oldest first, using their original measurement periods. This follows the [CSIP-AUS v1.2 Explainer, section 8.3](https://bsgip.com/wp-content/uploads/2025/05/CSIP-AUS-v1.2-explainer-May-2025-release.pdf#page=37).
 
 If the utility rejects an individual reading with HTTP 400 or 422, the gateway logs the rejection, discards that reading and continues. Other failures leave the reading queued for retry.
 
-A restart restores readings for the same utility host, NMI, device and usage point. If the file system returns a read error, the gateway buffers new intervals in memory and retries the read at each tick. Sending resumes once it can load the backlog or confirm that the file is missing.
+Collection starts before utility discovery. The gateway restores the last reporting interval and pending readings for the same utility host, NMI, device and usage point. Without a saved rate it uses five-minute intervals until the utility supplies a rate.
+
+After a cache read error, the gateway holds new readings in memory and retries the read. After two consecutive failures it sends from memory without overwriting the unread file. Older readings can therefore arrive after newer ones. When storage recovers, the gateway puts the saved backlog ahead of any readings still waiting in memory.
 
 A shutdown during a batch can cause some accepted readings to be sent again. Raw samples from an unfinished interval remain in memory.
