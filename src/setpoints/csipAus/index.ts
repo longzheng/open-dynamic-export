@@ -242,7 +242,6 @@ export class CsipAusSetpoint implements SetpointType {
                 }),
             mirrorUsagePointListHelper: new MirrorUsagePointListHelper({
                 client,
-                nmi: this.csipAusConfig.nmi,
             }),
             deviceCapabilityHelper: new DeviceCapabilityHelper({
                 client,

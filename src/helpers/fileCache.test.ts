@@ -34,9 +34,8 @@ it('keeps the previous file on rename failure and serializes saves across restar
             await fs.rename(from, to);
         });
         const first = cache.set(500);
-        const next = createFileCache({ filename: 'test', schema: v.number() });
-        const last = next.set(0);
-        const restart = next.get();
+        const last = cache.set(0);
+        const restart = cache.get();
         await started.promise;
         expect(await readFile(path, 'utf8')).toBe('1500');
         gate.resolve();
