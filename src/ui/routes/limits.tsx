@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { HistorySelector, type HistoryRange } from '../components/HistoryRange';
 import { chartMessage, deviceStatus, isUnconfigured } from '../queryState';
 import { Card, CardBody, CardHeader } from '@heroui/card';
 import { createFileRoute } from '@tanstack/react-router';
@@ -32,6 +34,7 @@ const limitTitles = {
 const refetchInterval = 10_000;
 
 function Limits() {
+    const [range, setRange] = useState<HistoryRange>('24h');
     const query = $api.useQuery('get', '/api/csipAus/status', undefined, {
         refetchInterval,
     });
@@ -43,8 +46,10 @@ function Limits() {
     return (
         <div className="grid gap-4">
             <CsipAusStatus status={status} label={deviceStatus(query)} />
+            <HistorySelector range={range} onChange={setRange} />
             <BooleanLimit
                 control="opModConnect"
+                range={range}
                 historyPath="/api/data/connection"
                 schedulePath="/api/csipAus/connectionSchedule"
                 state={liveState?.opModConnect}
@@ -52,6 +57,7 @@ function Limits() {
             />
             <BooleanLimit
                 control="opModEnergize"
+                range={range}
                 historyPath="/api/data/energize"
                 schedulePath="/api/csipAus/energizeSchedule"
                 state={liveState?.opModEnergize}
@@ -59,6 +65,7 @@ function Limits() {
             />
             <PowerLimit
                 control="opModExpLimW"
+                range={range}
                 historyPath="/api/data/exportLimit"
                 schedulePath="/api/csipAus/exportLimitSchedule"
                 state={liveState?.opModExpLimW}
@@ -66,6 +73,7 @@ function Limits() {
             />
             <PowerLimit
                 control="opModGenLimW"
+                range={range}
                 historyPath="/api/data/generationLimit"
                 schedulePath="/api/csipAus/generationLimitSchedule"
                 state={liveState?.opModGenLimW}
@@ -73,6 +81,7 @@ function Limits() {
             />
             <PowerLimit
                 control="opModImpLimW"
+                range={range}
                 historyPath="/api/data/importLimit"
                 schedulePath="/api/csipAus/importLimitSchedule"
                 state={liveState?.opModImpLimW}
@@ -80,6 +89,7 @@ function Limits() {
             />
             <PowerLimit
                 control="opModLoadLimW"
+                range={range}
                 historyPath="/api/data/loadLimit"
                 schedulePath="/api/csipAus/loadLimitSchedule"
                 state={liveState?.opModLoadLimW}
@@ -368,10 +378,15 @@ function LimitSummary({
     );
 }
 
-type LimitProps = { state?: LimitStatus; showSchedule: boolean };
+type LimitProps = {
+    range: HistoryRange;
+    state?: LimitStatus;
+    showSchedule: boolean;
+};
 
 function BooleanLimit({
     control,
+    range,
     historyPath,
     schedulePath,
     state,
@@ -383,9 +398,14 @@ function BooleanLimit({
         | '/api/csipAus/connectionSchedule'
         | '/api/csipAus/energizeSchedule';
 }) {
-    const history = $api.useQuery('get', historyPath, undefined, {
-        refetchInterval,
-    });
+    const history = $api.useQuery(
+        'get',
+        historyPath,
+        { params: { query: { range } } },
+        {
+            refetchInterval: range === '24h' ? refetchInterval : 300_000,
+        },
+    );
     const schedule = $api.useQuery('get', schedulePath, undefined, {
         refetchInterval,
         enabled: showSchedule,
@@ -396,6 +416,7 @@ function BooleanLimit({
             title={limitTitles[control]}
             summary={<LimitSummary type={control} state={state} />}
             message={chartMessage(history, showSchedule ? schedule : undefined)}
+            range={range}
             limitData={history.data ?? []}
             scheduleData={showSchedule ? (schedule.data ?? []) : []}
             scheduleKey={control}
@@ -405,6 +426,7 @@ function BooleanLimit({
 
 function PowerLimit({
     control,
+    range,
     historyPath,
     schedulePath,
     state,
@@ -422,9 +444,14 @@ function PowerLimit({
         | '/api/csipAus/importLimitSchedule'
         | '/api/csipAus/loadLimitSchedule';
 }) {
-    const history = $api.useQuery('get', historyPath, undefined, {
-        refetchInterval,
-    });
+    const history = $api.useQuery(
+        'get',
+        historyPath,
+        { params: { query: { range } } },
+        {
+            refetchInterval: range === '24h' ? refetchInterval : 300_000,
+        },
+    );
     const schedule = $api.useQuery('get', schedulePath, undefined, {
         refetchInterval,
         enabled: showSchedule,
@@ -435,6 +462,7 @@ function PowerLimit({
             title={limitTitles[control]}
             summary={<LimitSummary type={control} state={state} />}
             message={chartMessage(history, showSchedule ? schedule : undefined)}
+            range={range}
             limitData={history.data ?? []}
             scheduleData={showSchedule ? (schedule.data ?? []) : []}
             scheduleKey={control}

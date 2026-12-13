@@ -61,7 +61,7 @@ You can run the Node project directly with the Node.js runtime.
 
 1. Run `docker compose up -d` to use from the [Docker Hub image](https://hub.docker.com/r/longzhengau/open-dynamic-export) (optionally run `docker compose up -d --build` to build the image from the source code)
 
-2. Optionally uncomment the `influxdb` service in the `docker-compose.yml` file to enable logging to InfluxDB
+2. If InfluxDB is configured, the app **automatically migrates the bucket on startup** to 24 hours of raw data and 30 days of summaries. Back up existing data before upgrading. See [InfluxDB history](docs/guide/index.md#influxdb-history) for raw retention, five-minute rollups and migration.
 
 ### Web UI
 

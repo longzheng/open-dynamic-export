@@ -1,3 +1,4 @@
+import { historyHours, type HistoryRange } from './HistoryRange';
 import { useChartRef } from '@/components/useChartRef';
 import { Card, CardHeader, CardBody } from '@heroui/card';
 import type { ChartDataset, ChartOptions, TooltipItem } from 'chart.js';
@@ -29,15 +30,16 @@ function getAnnotations(): AnnotationPluginOptions {
 }
 
 export type PowerLimitChartProps = {
+    range: HistoryRange;
     title: string;
     message?: string;
     summary?: ReactNode;
     limitData: {
-        control: string;
+        control?: string;
         _value: number;
         _time: string;
         _measurement: string;
-        name: string;
+        name?: string;
     }[];
     scheduleData: {
         startInclusive: string;
@@ -52,6 +54,7 @@ export type PowerLimitChartProps = {
 };
 
 export function PowerLimitChart({
+    range,
     title,
     message,
     summary,
@@ -78,14 +81,15 @@ export function PowerLimitChart({
 
     // Memoize time-related values
     const timeConfig = useMemo(() => {
-        const historyHours = 24;
         const futureHours = 24;
         return {
             now,
-            minTime: new Date(now.getTime() - historyHours * 60 * 60 * 1000),
+            minTime: new Date(
+                now.getTime() - historyHours[range] * 60 * 60 * 1000,
+            ),
             maxTime: new Date(now.getTime() + futureHours * 60 * 60 * 1000),
         };
-    }, [now]);
+    }, [now, range]);
 
     // Format schedules for table display
     const futureSchedules = useMemo(() => {
@@ -137,7 +141,7 @@ export function PowerLimitChart({
                 x: {
                     type: 'time',
                     time: {
-                        unit: 'hour',
+                        unit: range === '24h' ? 'hour' : 'day',
                         displayFormats: {
                             hour: 'HH:mm',
                         },
@@ -223,7 +227,7 @@ export function PowerLimitChart({
                 annotation: getAnnotations(),
             },
         }),
-        [timeConfig],
+        [timeConfig, range],
     );
 
     const chartData = useMemo(() => {

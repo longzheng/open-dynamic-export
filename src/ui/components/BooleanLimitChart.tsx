@@ -1,3 +1,4 @@
+import { historyHours, type HistoryRange } from './HistoryRange';
 import { useChartRef } from '@/components/useChartRef';
 import { Card, CardHeader, CardBody } from '@heroui/card';
 import type { ChartDataset, ChartOptions, TooltipItem } from 'chart.js';
@@ -29,6 +30,7 @@ function getAnnotations(): AnnotationPluginOptions {
 }
 
 export type BooleanLimitChartProps = {
+    range: HistoryRange;
     title: string;
     message?: string;
     summary?: ReactNode;
@@ -36,7 +38,7 @@ export type BooleanLimitChartProps = {
         _value: boolean;
         _time: string;
         _measurement: string;
-        name: string;
+        name?: string;
     }[];
     scheduleData: {
         startInclusive: string;
@@ -47,6 +49,7 @@ export type BooleanLimitChartProps = {
 };
 
 export function BooleanLimitChart({
+    range,
     title,
     message,
     summary,
@@ -73,14 +76,15 @@ export function BooleanLimitChart({
 
     // Memoize time-related values
     const timeConfig = useMemo(() => {
-        const historyHours = 24;
         const futureHours = 24;
         return {
             now,
-            minTime: new Date(now.getTime() - historyHours * 60 * 60 * 1000),
+            minTime: new Date(
+                now.getTime() - historyHours[range] * 60 * 60 * 1000,
+            ),
             maxTime: new Date(now.getTime() + futureHours * 60 * 60 * 1000),
         };
-    }, [now]);
+    }, [now, range]);
 
     // Format schedules for table display
     const futureSchedules = useMemo(() => {
@@ -121,7 +125,7 @@ export function BooleanLimitChart({
                 x: {
                     type: 'time',
                     time: {
-                        unit: 'hour',
+                        unit: range === '24h' ? 'hour' : 'day',
                         displayFormats: {
                             hour: 'HH:mm',
                         },
@@ -186,42 +190,35 @@ export function BooleanLimitChart({
                 annotation: getAnnotations(),
             },
         }),
-        [timeConfig],
+        [timeConfig, range],
     );
 
     const chartData = useMemo(() => {
-        // Group consecutive values
-        const groupedLimitData = limitData
-            .filter(
-                (d) =>
-                    d._measurement === 'controlLimit' &&
-                    d.name === 'csipAus' &&
-                    new Date(d._time) >= timeConfig.minTime,
-            )
-            .reduce<{ start_time: string; end_time: string; value: boolean }[]>(
-                (acc, curr) => {
-                    if (acc.length === 0) {
-                        acc.push({
-                            start_time: curr._time,
-                            end_time: curr._time,
-                            value: curr._value,
-                        });
-                    } else {
-                        const lastGroup = acc[acc.length - 1];
-                        if (curr._value === lastGroup.value) {
-                            lastGroup.end_time = curr._time;
-                        } else {
-                            acc.push({
-                                start_time: curr._time,
-                                end_time: curr._time,
-                                value: curr._value,
-                            });
-                        }
-                    }
-                    return acc;
-                },
-                [],
-            );
+        // Flux timestamps mark the end of each window. Even a single
+        // disconnected minute needs a non-zero width on the chart.
+        const windowMs = { '24h': 1, '7d': 15, '30d': 60 }[range] * 60_000;
+        const groupedLimitData: {
+            start: number;
+            end: number;
+            value: boolean;
+        }[] = [];
+        for (const row of limitData) {
+            if (row._measurement !== 'controlLimit' || row.name !== 'csipAus')
+                continue;
+            const end = Date.parse(row._time);
+            if (end < timeConfig.minTime.getTime()) continue;
+            const start = Math.floor((end - 1) / windowMs) * windowMs;
+            const previous = groupedLimitData[groupedLimitData.length - 1];
+            if (
+                groupedLimitData.length > 0 &&
+                previous.value === row._value &&
+                previous.end === start
+            ) {
+                previous.end = end;
+            } else {
+                groupedLimitData.push({ start, end, value: row._value });
+            }
+        }
 
         const datasets: ChartDataset<'bar', ChartDataType>[] = [
             {
@@ -229,10 +226,7 @@ export function BooleanLimitChart({
                 data: groupedLimitData
                     .filter((d) => !d.value)
                     .map((d) => ({
-                        datetime: [
-                            new Date(d.start_time).getTime(),
-                            new Date(d.end_time).getTime(),
-                        ],
+                        datetime: [d.start, d.end],
                         value: d.value,
                     })),
                 borderWidth: 0,
@@ -248,10 +242,7 @@ export function BooleanLimitChart({
                 data: groupedLimitData
                     .filter((d) => d.value)
                     .map((d) => ({
-                        datetime: [
-                            new Date(d.start_time).getTime(),
-                            new Date(d.end_time).getTime(),
-                        ],
+                        datetime: [d.start, d.end],
                         value: d.value,
                     })),
                 borderWidth: 0,
@@ -322,7 +313,7 @@ export function BooleanLimitChart({
         }
 
         return { datasets };
-    }, [limitData, scheduleData, timeConfig, scheduleKey]);
+    }, [limitData, scheduleData, timeConfig, scheduleKey, range]);
 
     useEffect(() => {
         if (!canvasRef.current) {

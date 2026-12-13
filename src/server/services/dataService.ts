@@ -1,47 +1,41 @@
 import {
-    queryConnection,
-    queryEnergize,
-    queryExportLimit,
-    queryGenerationLimit,
-    queryRealPowerSite,
-    queryDERRealPower,
-    queryLoadRealPower,
-    queryImportLimit,
-    queryLoadLimit,
+    queryPower,
+    queryLimit,
+    type HistoryRange,
 } from '../../helpers/influxdb.js';
 
-export function getRealPowerSite() {
-    return queryRealPowerSite();
+export function getRealPowerSite(range: HistoryRange) {
+    return queryPower('site', range);
 }
 
-export function getDERRealPower() {
-    return queryDERRealPower();
+export function getDERRealPower(range: HistoryRange) {
+    return queryPower('der', range);
 }
 
-export function getLoadRealPower() {
-    return queryLoadRealPower();
+export function getLoadRealPower(range: HistoryRange) {
+    return queryPower('load', range);
 }
 
-export function getExportLimit() {
-    return queryExportLimit();
+export function getExportLimit(range: HistoryRange) {
+    return queryLimit<number>('opModExpLimW', range);
 }
 
-export function getGenerationLimit() {
-    return queryGenerationLimit();
+export function getGenerationLimit(range: HistoryRange) {
+    return queryLimit<number>('opModGenLimW', range);
 }
 
-export function getImportLimit() {
-    return queryImportLimit();
+export function getImportLimit(range: HistoryRange) {
+    return queryLimit<number>('opModImpLimW', range);
 }
 
-export function getLoadLimit() {
-    return queryLoadLimit();
+export function getLoadLimit(range: HistoryRange) {
+    return queryLimit<number>('opModLoadLimW', range);
 }
 
-export function getConnection() {
-    return queryConnection();
+export function getConnection(range: HistoryRange) {
+    return queryLimit<boolean>('opModConnect', range);
 }
 
-export function getEnergize() {
-    return queryEnergize();
+export function getEnergize(range: HistoryRange) {
+    return queryLimit<boolean>('opModEnergize', range);
 }
