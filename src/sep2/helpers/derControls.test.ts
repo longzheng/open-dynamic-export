@@ -1,8 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { http, HttpResponse } from 'msw';
-import { setupServer } from 'msw/node';
-import { SEP2Client } from '../client.js';
-import { mockCert, mockKey } from '../../../tests/sep2/cert.js';
+import { describe, expect, it, vi } from 'vitest';
 import { generateMockDERControl } from '../../../tests/sep2/DERControl.js';
 import { generateMockDERProgram } from '../../../tests/sep2/DERProgram.js';
 import { generateMockFunctionSetAssignments } from '../../../tests/sep2/FunctionSetAssignments.js';
@@ -14,40 +10,12 @@ import {
 } from './derControls.js';
 import type { MergedControlsData } from './derControls.js';
 
-const sep2Client = new SEP2Client({
-    host: 'http://example.com',
-    cert: mockCert,
-    key: mockKey,
-    pen: '12345',
-});
-
-const mockRestHandlers = [
-    http.post(`http://example.com/*`, () => {
-        return HttpResponse.xml();
-    }),
-];
-
-const mockServer = setupServer(...mockRestHandlers);
-
-// Start server before all tests
-beforeAll(() => mockServer.listen({ onUnhandledFrame: 'error' }));
-
-//  Close server after all tests
-afterAll(() => mockServer.close());
-
 describe('DerControlsHelper', () => {
     it('should respond to new DERControls', () => {
+        const respondDerControlSpy = vi.fn().mockResolvedValue(undefined);
         const derControlsHelper = new DerControlsHelper({
-            client: sep2Client,
+            responses: { respondDerControl: respondDerControlSpy },
         });
-
-        const respondDerControlSpy = vi
-            .spyOn(
-                // oxlint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
-                (derControlsHelper as any).derControlResponseHelper,
-                'respondDerControl',
-            )
-            .mockResolvedValue(undefined);
 
         derControlsHelper.updateFsaData([
             {
@@ -73,17 +41,10 @@ describe('DerControlsHelper', () => {
     });
 
     it('should respond to superseded DERControls without scheduling them', () => {
+        const respondDerControlSpy = vi.fn().mockResolvedValue(undefined);
         const derControlsHelper = new DerControlsHelper({
-            client: sep2Client,
+            responses: { respondDerControl: respondDerControlSpy },
         });
-
-        const respondDerControlSpy = vi
-            .spyOn(
-                // oxlint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
-                (derControlsHelper as any).derControlResponseHelper,
-                'respondDerControl',
-            )
-            .mockResolvedValue(undefined);
         const dataSpy = vi.fn();
         derControlsHelper.on('data', dataSpy);
 

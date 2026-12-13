@@ -1,6 +1,5 @@
 import EventEmitter from 'events';
 import type { Logger } from 'pino';
-import type { SEP2Client } from '../client.js';
 import type { DERControl } from '../models/derControl.js';
 import type { DERProgram } from '../models/derProgram.js';
 import type { FunctionSetAssignments } from '../models/functionSetAssignments.js';
@@ -9,7 +8,7 @@ import type { DefaultDERControl } from '../models/defaultDerControl.js';
 import { CurrentStatus } from '../models/currentStatus.js';
 import { ResponseStatus } from '../models/responseStatus.js';
 import type { FunctionSetAssignmentsListData } from './functionSetAssignmentsList.js';
-import { DerControlResponseHelper } from './derControlResponse.js';
+import type { DerControlResponseHelper } from './derControlResponse.js';
 import { getDerControlEndDate, sortByProgramPrimacy } from './derControl.js';
 import type { FallbackControl } from './fallbackControl.js';
 
@@ -30,23 +29,23 @@ export type DerControlsHelperChangedData = {
     fallbackControl: FallbackControl;
 };
 
+type Responses = Pick<DerControlResponseHelper, 'respondDerControl'>;
+
 export class DerControlsHelper extends EventEmitter<{
     data: [DerControlsHelperChangedData];
 }> {
     private logger: Logger;
-    private derControlResponseHelper: DerControlResponseHelper;
+    private derControlResponseHelper: Responses;
     private fallbackControl: ReturnType<typeof getDefaultDerControl> = {
         type: 'none',
     };
     private cachedControlsData: MergedControlsData[] = [];
 
-    constructor({ client }: { client: SEP2Client }) {
+    constructor({ responses }: { responses: Responses }) {
         super();
 
         this.logger = pinoLogger.child({ module: 'DerControlsHelper' });
-        this.derControlResponseHelper = new DerControlResponseHelper({
-            client,
-        });
+        this.derControlResponseHelper = responses;
     }
 
     updateFsaData(fsaData: FunctionSetAssignmentsListData) {

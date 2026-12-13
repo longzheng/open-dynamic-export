@@ -270,6 +270,90 @@ describe('request retries', () => {
         await expect(request).resolves.toMatchObject({ statusCode: 201 });
     });
 
+    it('retries control responses with backoff and preserves the original body', async () => {
+        const bodies: string[] = [];
+        server.use(
+            http.post('http://example.com/control', async ({ request }) => {
+                bodies.push(await request.text());
+                return new HttpResponse(null, {
+                    status: bodies.length === 1 ? 503 : 201,
+                });
+            }),
+        );
+        const result = sep2Client.post('/control', '<response/>', {
+            retry: { until: new Date(Date.now() + 300_000) },
+        });
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(bodies).toEqual(['<response/>']);
+        await vi.advanceTimersByTimeAsync(2_001);
+        await expect(result).resolves.toMatchObject({ statusCode: 201 });
+        expect(bodies).toEqual(['<response/>', '<response/>']);
+    });
+
+    it('does not add jitter to a server delay close to the deadline', async () => {
+        const random = vi.spyOn(Math, 'random').mockReturnValue(0.9);
+        const attempts: number[] = [];
+        server.use(
+            http.post('http://example.com/limited', () => {
+                attempts.push(Date.now());
+                return attempts.length === 1
+                    ? new HttpResponse(null, {
+                          status: 429,
+                          headers: { 'Retry-After': '270' },
+                      })
+                    : new HttpResponse(null, { status: 201 });
+            }),
+        );
+        try {
+            const request = sep2Client.post('/limited', '<response/>', {
+                retry: { until: new Date(Date.now() + 300_000) },
+            });
+            const success = expect(request).resolves.toMatchObject({
+                statusCode: 201,
+            });
+            await vi.advanceTimersByTimeAsync(270_000);
+            await success;
+            expect(attempts[1]! - attempts[0]!).toBe(270_000);
+        } finally {
+            random.mockRestore();
+        }
+    });
+
+    it('checks expiry again when a scheduled retry wakes after a clock jump', async () => {
+        const attempt = vi.fn(() => new HttpResponse(null, { status: 503 }));
+        server.use(http.post('http://example.com/clock-jump', attempt));
+        const request = sep2Client.post('/clock-jump', '<response/>', {
+            retry: { until: new Date(Date.now() + 16_000), eventStarted: true },
+        });
+        const expired = expect(request).rejects.toThrow('retry window expired');
+        await vi.advanceTimersByTimeAsync(100);
+        expect(attempt).toHaveBeenCalledTimes(1);
+        vi.setSystemTime(Date.now() + 30_000);
+        await vi.advanceTimersByTimeAsync(12_000);
+        await expired;
+        expect(attempt).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves forbidden control responses to discovery without retrying the old address', async () => {
+        const forbidden = vi.fn();
+        sep2Client.once('forbiddenError', forbidden);
+        server.use(
+            http.post(
+                'http://example.com/old-response',
+                () => new HttpResponse(null, { status: 403 }),
+            ),
+        );
+        await expect(
+            sep2Client.post('/old-response', '<response/>', {
+                retry: {
+                    until: new Date(Date.now() + 300_000),
+                    eventStarted: true,
+                },
+            }),
+        ).rejects.toThrow();
+        expect(forbidden).toHaveBeenCalledTimes(1);
+    });
+
     it('does not schedule a POST retry after the control event ends', async () => {
         let attempts = 0;
         server.use(

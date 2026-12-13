@@ -1,7 +1,6 @@
 import { randomInt } from 'crypto';
 import type { Logger } from 'pino';
 import { addSeconds, isEqual, max, min } from 'date-fns';
-import type { SEP2Client } from '../client.js';
 import { pinoLogger } from '../../helpers/logger.js';
 import { CappedArrayStack } from '../../helpers/cappedArrayStack.js';
 import type { DERControlBase } from '../models/derControlBase.js';
@@ -13,7 +12,7 @@ import type {
     DerControlsHelperChangedData,
     MergedControlsData,
 } from './derControls.js';
-import { DerControlResponseHelper } from './derControlResponse.js';
+import type { DerControlResponseHelper } from './derControlResponse.js';
 import {
     getDerControlEndDate,
     sortByProgramPrimacyAndEventCreationTime,
@@ -72,7 +71,6 @@ function scheduleTransition(
 }
 
 export class ControlSchedulerHelper<ControlKey extends ControlType> {
-    private client: SEP2Client;
     private derControlResponseHelper: DerControlResponseHelper;
     private logger: Logger;
     private controlType: ControlKey;
@@ -86,17 +84,14 @@ export class ControlSchedulerHelper<ControlKey extends ControlType> {
     });
 
     constructor({
-        client,
+        responses,
         controlType,
     }: {
-        client: SEP2Client;
+        responses: DerControlResponseHelper;
         controlType: ControlKey;
     }) {
-        this.client = client;
         this.controlType = controlType;
-        this.derControlResponseHelper = new DerControlResponseHelper({
-            client,
-        });
+        this.derControlResponseHelper = responses;
         this.logger = pinoLogger.child({
             module: 'ControlSchedulerHelper',
             controlType,
@@ -226,12 +221,7 @@ export class ControlSchedulerHelper<ControlKey extends ControlType> {
                 replyToHref: newActiveControlSchedule.replyToHref,
                 responseRequired: newActiveControlSchedule.responseRequired,
                 status: ResponseStatus.EventStarted,
-                requestConfig: {
-                    // Energex recommends retrying until the event ends.
-                    retry: {
-                        until: newActiveControlSchedule.effectiveEndExclusive,
-                    },
-                },
+                eventEnd: newActiveControlSchedule.effectiveEndExclusive,
             });
         } else {
             this.logger.info(

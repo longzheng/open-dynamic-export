@@ -30,7 +30,13 @@ export type SEP2RequestOptions = {
 };
 
 export type SEP2PostOptions = SEP2RequestOptions & {
-    retry?: 'idempotent' | { until: Date };
+    retry?:
+        | 'idempotent'
+        | {
+              until: Date;
+              eventStarted?: boolean;
+              onRetry?: (nextAttempt: Date) => Promise<void>;
+          };
 };
 
 // the server responds with 403 Forbidden when our certificate may no longer
@@ -132,9 +138,9 @@ export class SEP2Client extends EventEmitter<SEP2ClientEvents> {
         const retryUntil =
             typeof retry === 'object' ? retry.until.getTime() : undefined;
         let statusCodes = RETRYABLE_STATUS_CODES;
-        if (retryUntil !== undefined) {
+        if (typeof retry === 'object' && retry.eventStarted) {
             statusCodes = EVENT_RESPONSE_RETRYABLE_STATUS_CODES;
-        } else if (method === 'POST' && retry !== 'idempotent') {
+        } else if (method === 'POST' && !retry) {
             // Ordinary POSTs can retry transport errors, but only an explicit
             // opt-in permits sending them again after an HTTP error response.
             statusCodes = [];
@@ -144,18 +150,51 @@ export class SEP2Client extends EventEmitter<SEP2ClientEvents> {
             method,
             body,
             signal,
+            ...(retryUntil !== undefined && {
+                timeout: { request: 15_000 },
+                hooks: {
+                    beforeRetry: [
+                        () => {
+                            // The process may have been suspended while Got waited.
+                            if (Date.now() >= retryUntil) {
+                                throw new Error(
+                                    'DERControl response retry window expired',
+                                );
+                            }
+                        },
+                    ],
+                },
+            }),
             retry: {
+                ...(retryUntil !== undefined && {
+                    maxRetryAfter: Infinity,
+                    errorCodes: [
+                        ...(got.defaults.options.retry.errorCodes ?? []),
+                        'EHOSTUNREACH',
+                        'ENETDOWN',
+                        'EHOSTDOWN',
+                    ],
+                }),
                 limit: retryUntil === undefined ? 5 : Infinity,
                 methods: ['GET', 'POST', 'PUT'],
                 statusCodes,
-                calculateDelay: ({ attemptCount, retryAfter }) => {
-                    const backoff = Math.min(2 ** attemptCount * 100, 30_000);
-                    const delay = Math.max(backoff, retryAfter ?? 0);
-                    const delayWithJitter = delay * (1 + Math.random() * 0.2);
-                    return retryUntil !== undefined &&
-                        Date.now() + delayWithJitter >= retryUntil
+                calculateDelay: async ({ attemptCount, retryAfter }) => {
+                    // CSIP-AUS v1.2 §8.2 recommends at least ten seconds between attempts.
+                    const base = retryUntil === undefined ? 100 : 5_000;
+                    const backoff = Math.min(2 ** attemptCount * base, 30_000);
+                    const jitter = 1 + Math.random() * 0.2;
+                    if (typeof retry !== 'object') {
+                        return Math.max(backoff, retryAfter ?? 0) * jitter;
+                    }
+                    // Jitter the local backoff only. Extending Retry-After
+                    // could unnecessarily push a response past its deadline.
+                    const delay = Math.max(backoff * jitter, retryAfter ?? 0);
+                    const nextAttempt = new Date(Date.now() + Math.ceil(delay));
+                    if (nextAttempt >= retry.until) return 0;
+                    await retry.onRetry?.(nextAttempt);
+                    return Date.now() >= retry.until.getTime()
                         ? 0
-                        : delayWithJitter;
+                        : Math.max(1, nextAttempt.getTime() - Date.now());
                 },
             },
         });

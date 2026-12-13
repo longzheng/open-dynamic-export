@@ -1,3 +1,4 @@
+import { DerControlResponseHelper } from '../../sep2/helpers/derControlResponse.js';
 import { ScheduledTask } from '../../helpers/scheduledTask.js';
 import type { Logger } from 'pino';
 import type {
@@ -104,6 +105,7 @@ export class CsipAusSetpoint implements SetpointType {
     private logger: Logger;
     private csipAusConfig: NonNullable<Config['setpoints']['csipAus']>;
     private sep2Client: SEP2Client;
+    private readonly responses: DerControlResponseHelper;
     private derControlsHelper: DerControlsHelper;
     private rampRateHelper: RampRateHelper;
     // A pending rediscovery leaves the current capability status intact
@@ -144,31 +146,35 @@ export class CsipAusSetpoint implements SetpointType {
             pen: env.SEP2_PEN,
         });
 
+        this.responses = new DerControlResponseHelper(
+            this.sep2Client,
+            this.csipAusConfig.nmi,
+        );
         this.rampRateHelper = new RampRateHelper();
 
         this.schedulerByControlType = {
             opModExpLimW: new ControlSchedulerHelper({
-                client: this.sep2Client,
+                responses: this.responses,
                 controlType: 'opModExpLimW',
             }),
             opModEnergize: new ControlSchedulerHelper({
-                client: this.sep2Client,
+                responses: this.responses,
                 controlType: 'opModEnergize',
             }),
             opModConnect: new ControlSchedulerHelper({
-                client: this.sep2Client,
+                responses: this.responses,
                 controlType: 'opModConnect',
             }),
             opModGenLimW: new ControlSchedulerHelper({
-                client: this.sep2Client,
+                responses: this.responses,
                 controlType: 'opModGenLimW',
             }),
             opModImpLimW: new ControlSchedulerHelper({
-                client: this.sep2Client,
+                responses: this.responses,
                 controlType: 'opModImpLimW',
             }),
             opModLoadLimW: new ControlSchedulerHelper({
-                client: this.sep2Client,
+                responses: this.responses,
                 controlType: 'opModLoadLimW',
             }),
         };
@@ -190,7 +196,7 @@ export class CsipAusSetpoint implements SetpointType {
         });
 
         this.derControlsHelper = new DerControlsHelper({
-            client: this.sep2Client,
+            responses: this.responses,
         }).on('data', (data) => {
             this.logger.debug(data, 'DER controls data changed');
 
@@ -260,11 +266,24 @@ export class CsipAusSetpoint implements SetpointType {
         // across an await, but the run can be stopped while we wait
         const isStopped = () => signal.aborted;
 
+        let deviceRevision = 0;
+        let registrationHref: string | undefined;
+        const confirmRegistration = () => {
+            if (!isStopped() && this.rediscovery.phase === 'idle') {
+                this.responses.setRegistered(true);
+            }
+        };
+        run.registrationHelper.on('data', (_registration, href) => {
+            if (href === registrationHref) confirmRegistration();
+        });
+
         run.endDeviceListHelper.on('data', (endDeviceList) => {
             if (isStopped()) {
                 return;
             }
 
+            const revision = ++deviceRevision;
+            registrationHref = undefined;
             void (async () => {
                 this.logger.debug(
                     { endDeviceList },
@@ -276,12 +295,23 @@ export class CsipAusSetpoint implements SetpointType {
                     signal,
                 });
 
-                if (isStopped()) {
+                if (isStopped() || revision !== deviceRevision) {
                     return;
                 }
 
                 if (endDevice.enabled !== true) {
                     throw new Error('End device is not enabled');
+                }
+
+                // A newly created EndDevice is fetched from the POST Location.
+                // Some servers return only the short identifier there.
+                const matchesDevice = endDevice.lFDI
+                    ? endDevice.lFDI.toUpperCase() === this.sep2Client.lfdi
+                    : endDevice.sFDI === this.sep2Client.sfdi;
+                if (!matchesDevice) {
+                    throw new Error(
+                        'End device does not match the client certificate',
+                    );
                 }
 
                 run.mirrorUsagePointListHelper.updateEndDevice({
@@ -306,15 +336,18 @@ export class CsipAusSetpoint implements SetpointType {
                         signal,
                     });
 
-                    if (isStopped()) {
+                    if (isStopped() || revision !== deviceRevision) {
                         return;
                     }
                 }
 
-                if (endDevice.registrationLink) {
+                registrationHref = endDevice.registrationLink?.href;
+                if (registrationHref) {
                     run.registrationHelper.updateHref({
-                        href: endDevice.registrationLink.href,
+                        href: registrationHref,
                     });
+                } else {
+                    confirmRegistration();
                 }
             })().catch((error: unknown) => {
                 // a request cancelled by stopping the run is expected
@@ -465,6 +498,7 @@ export class CsipAusSetpoint implements SetpointType {
             'SEP2 server returned 403 Forbidden, scheduling SEP2 re-discovery',
         );
 
+        this.responses.setRegistered(false);
         this.rediscovery.schedule(() => {
             // back off in case the server is not ready to register us again
             this.rediscoverBackoff.onRediscover();
@@ -815,6 +849,7 @@ export class CsipAusSetpoint implements SetpointType {
         this.rediscovery.stop();
         this.sep2Client.removeAllListeners();
         this.stopDiscovery(this.discovery);
+        this.responses.destroy();
         this.derControlsHelper.destroy();
     }
 
