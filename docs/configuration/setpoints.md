@@ -48,6 +48,14 @@ To use the CSIP-AUS provided limits as a setpoint, add following property to `co
 
 The `nmi` is not required for Energex/Ergon Energy/Energy Queensland.
 
+### Control response delivery
+
+Keep `CONFIG_DIR` writable and persistent across restarts. Before sending a requested control response, the client saves it in `cache_derControlResponses.json`. If the file cannot be written, the client logs a warning and still attempts delivery.
+
+On restart, the client retries pending responses for the same server, device certificate and NMI using the original timestamp and reply address. This does not reactivate scheduled controls. If the server accepted a response just before a crash, it may receive a duplicate.
+
+The client attempts delivery immediately. It retries transient failures with exponential backoff and jitter for up to five minutes from the status change. For `EventStarted`, the retry window ends at the effective event end, following Energex guidance. A restart does not extend either window.
+
 ## Fixed limit
 
 To use a setpoint to specify fixed limits (such as for fixed export limits), add the following property to `config.json`

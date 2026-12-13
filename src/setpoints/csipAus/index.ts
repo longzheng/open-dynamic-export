@@ -1,3 +1,4 @@
+import { DerControlResponseHelper } from '../../sep2/helpers/derControlResponse.js';
 import { ScheduledTask } from '../../helpers/scheduledTask.js';
 import type { Logger } from 'pino';
 import type {
@@ -104,6 +105,7 @@ export class CsipAusSetpoint implements SetpointType {
     private logger: Logger;
     private csipAusConfig: NonNullable<Config['setpoints']['csipAus']>;
     private sep2Client: SEP2Client;
+    private readonly responses: DerControlResponseHelper;
     private derControlsHelper: DerControlsHelper;
     private rampRateHelper: RampRateHelper;
     // A pending rediscovery leaves the current capability status intact
@@ -144,31 +146,35 @@ export class CsipAusSetpoint implements SetpointType {
             pen: env.SEP2_PEN,
         });
 
+        this.responses = new DerControlResponseHelper(
+            this.sep2Client,
+            this.csipAusConfig.nmi,
+        );
         this.rampRateHelper = new RampRateHelper();
 
         this.schedulerByControlType = {
             opModExpLimW: new ControlSchedulerHelper({
-                client: this.sep2Client,
+                responses: this.responses,
                 controlType: 'opModExpLimW',
             }),
             opModEnergize: new ControlSchedulerHelper({
-                client: this.sep2Client,
+                responses: this.responses,
                 controlType: 'opModEnergize',
             }),
             opModConnect: new ControlSchedulerHelper({
-                client: this.sep2Client,
+                responses: this.responses,
                 controlType: 'opModConnect',
             }),
             opModGenLimW: new ControlSchedulerHelper({
-                client: this.sep2Client,
+                responses: this.responses,
                 controlType: 'opModGenLimW',
             }),
             opModImpLimW: new ControlSchedulerHelper({
-                client: this.sep2Client,
+                responses: this.responses,
                 controlType: 'opModImpLimW',
             }),
             opModLoadLimW: new ControlSchedulerHelper({
-                client: this.sep2Client,
+                responses: this.responses,
                 controlType: 'opModLoadLimW',
             }),
         };
@@ -190,7 +196,7 @@ export class CsipAusSetpoint implements SetpointType {
         });
 
         this.derControlsHelper = new DerControlsHelper({
-            client: this.sep2Client,
+            responses: this.responses,
         }).on('data', (data) => {
             this.logger.debug(data, 'DER controls data changed');
 
@@ -815,6 +821,7 @@ export class CsipAusSetpoint implements SetpointType {
         this.rediscovery.stop();
         this.sep2Client.removeAllListeners();
         this.stopDiscovery(this.discovery);
+        this.responses.destroy();
         this.derControlsHelper.destroy();
     }
 

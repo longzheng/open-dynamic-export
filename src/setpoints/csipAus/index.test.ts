@@ -16,6 +16,8 @@ const readCache = vi.hoisted(() => vi.fn().mockResolvedValue(null));
 vi.mock(import('fs/promises'), async (importOriginal) => ({
     ...(await importOriginal()),
     readFile: readCache,
+    writeFile: vi.fn().mockResolvedValue(undefined),
+    rename: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('../../helpers/sep2Cert.js', () => ({
@@ -23,6 +25,7 @@ vi.mock('../../helpers/sep2Cert.js', () => ({
 }));
 
 afterEach(() => {
+    readCache.mockResolvedValue(null);
     vi.restoreAllMocks();
     vi.useRealTimers();
 });
@@ -136,7 +139,11 @@ it('coalesces forbidden responses and cancels the next rediscovery on shutdown',
 it('waits for a saved default before dispatch and never replays cached events', async () => {
     vi.useFakeTimers();
     const disk = Promise.withResolvers<string>();
-    readCache.mockReturnValueOnce(disk.promise);
+    readCache.mockImplementation((path: string) =>
+        path.endsWith('cache_functionSetAssignmentsList.json')
+            ? disk.promise
+            : Promise.resolve(null),
+    );
     const get = vi
         .spyOn(SEP2Client.prototype, 'get')
         .mockImplementation(() => new Promise(() => {}));

@@ -1,3 +1,4 @@
+import { DerControlResponseHelper } from './derControlResponse.js';
 import { randomInt } from 'crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateMockDERControl } from '../../../tests/sep2/DERControl.js';
@@ -474,7 +475,7 @@ describe('generateControlsSchedule', () => {
 });
 
 describe('ControlSchedulerHelper', () => {
-    it('should dedupe DERControl start responses across control-type schedulers', () => {
+    it('should dedupe DERControl start responses across control-type schedulers', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date('2024-01-01T00:00:10Z'));
 
@@ -510,13 +511,14 @@ describe('ControlSchedulerHelper', () => {
             }),
         };
 
+        const responses = new DerControlResponseHelper(sep2Client);
         const exportLimitScheduler = new ControlSchedulerHelper({
-            client: sep2Client,
+            responses,
             controlType: 'opModExpLimW',
         });
 
         const generationLimitScheduler = new ControlSchedulerHelper({
-            client: sep2Client,
+            responses,
             controlType: 'opModGenLimW',
         });
 
@@ -533,6 +535,7 @@ describe('ControlSchedulerHelper', () => {
         exportLimitScheduler.getActiveScheduleDerControlBaseValue();
         generationLimitScheduler.getActiveScheduleDerControlBaseValue();
 
+        await vi.advanceTimersByTimeAsync(0);
         expect(postSpy).toHaveBeenCalledTimes(1);
         exportLimitScheduler.updateControlsData({
             activeOrScheduledControls: [],
@@ -542,6 +545,7 @@ describe('ControlSchedulerHelper', () => {
             exportLimitScheduler.getActiveScheduleDerControlBaseValue().type,
         ).toBe('none');
         // Early removal is an abort, not a completion.
+        await vi.advanceTimersByTimeAsync(0);
         expect(postSpy).toHaveBeenCalledTimes(1);
         vi.setSystemTime(new Date('2024-01-01T00:01:00Z'));
         expect(
@@ -549,6 +553,7 @@ describe('ControlSchedulerHelper', () => {
                 .type,
         ).toBe('none');
         generationLimitScheduler.getActiveScheduleDerControlBaseValue();
+        await vi.advanceTimersByTimeAsync(0);
         expect(postSpy).toHaveBeenCalledTimes(2);
         expect(postSpy.mock.calls[1]?.[1]).toContain(
             `<status>${ResponseStatus.EventCompleted}</status>`,
@@ -891,3 +896,7 @@ describe('applyRandomizationToDatetime', () => {
         );
     });
 });
+
+vi.mock('../../helpers/fileCache.js', () => ({
+    createFileCache: () => ({ get: async () => null, set: async () => {} }),
+}));

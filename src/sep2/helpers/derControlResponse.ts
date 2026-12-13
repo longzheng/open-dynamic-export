@@ -1,49 +1,91 @@
-import type { Logger } from 'pino';
-import deepEqual from 'fast-deep-equal';
-import type { SEP2Client, SEP2PostOptions } from '../client.js';
+import { createHash } from 'node:crypto';
+import * as v from 'valibot';
+import type { SEP2Client } from '../client.js';
 import { pinoLogger } from '../../helpers/logger.js';
-import { generateDerControlResponse } from '../models/derControlResponse.js';
+import { createFileCache } from '../../helpers/fileCache.js';
+import { coerceDateSchema } from '../../helpers/valibot.js';
+import {
+    derControlResponseSchema,
+    generateDerControlResponse,
+} from '../models/derControlResponse.js';
 import { ResponseRequiredType } from '../models/responseRequired.js';
 import { CappedArrayStack } from '../../helpers/cappedArrayStack.js';
 import { ResponseStatus } from '../models/responseStatus.js';
 import { sanitizeRequestError } from '../../helpers/sanitizeRequestError.js';
 import { objectToXml } from './xml.js';
 
-type HistoryKey = {
-    mRID: string;
-    status: ResponseStatus;
-};
+const pendingSchema = v.object({
+    response: derControlResponseSchema,
+    replyToHref: v.pipe(v.string(), v.startsWith('/')),
+    until: coerceDateSchema,
+});
+type Pending = v.InferOutput<typeof pendingSchema>;
 
-const responseHistoryStacks = new WeakMap<
-    SEP2Client,
-    CappedArrayStack<HistoryKey>
->();
+const cache = createFileCache({
+    filename: 'derControlResponses',
+    schema: v.object({ scope: v.string(), pending: v.array(pendingSchema) }),
+});
+const logger = pinoLogger.child({ module: 'DerControlResponseHelper' });
+const submissionWindowMs = 5 * 60_000;
 
+// One outbox for all control types and discovery runs of this setpoint.
 export class DerControlResponseHelper {
-    private client: SEP2Client;
-    private logger: Logger;
+    private readonly pending = new Map<string, Pending>();
+    private readonly sent = new CappedArrayStack<string>({ limit: 1000 });
+    private readonly controller = new AbortController();
+    private readonly scope: string;
+    private readonly client: SEP2Client;
+    readonly ready: Promise<void>;
 
-    // to simplify responding to DERControl events, we don't want to write complex logic to figure out if the schedule has changed or not (to handle complex changes like event superseded)
-    // instead we'll just keep a history of all the recent Responses we've sent and deduplicate them
-    private responseHistoryStack: CappedArrayStack<HistoryKey>;
-
-    constructor({ client }: { client: SEP2Client }) {
+    constructor(client: SEP2Client, nmi?: string) {
         this.client = client;
-        this.logger = pinoLogger.child({ module: 'DerControlResponseHelper' });
+        this.scope = createHash('sha256')
+            .update(JSON.stringify([client.host, client.lfdi, nmi]))
+            .digest('hex');
+        this.ready = this.restore();
+    }
 
-        const existingResponseHistoryStack = responseHistoryStacks.get(client);
+    private stopped() {
+        return this.controller.signal.aborted;
+    }
 
-        if (existingResponseHistoryStack) {
-            this.responseHistoryStack = existingResponseHistoryStack;
-            return;
-        }
+    destroy() {
+        this.controller.abort();
+    }
 
-        const responseHistoryStack = new CappedArrayStack<HistoryKey>({
-            limit: 1000,
+    private async restore() {
+        const saved = await cache.get().catch((error: unknown) => {
+            logger.warn(
+                { error },
+                'Failed to read pending DERControl responses',
+            );
+            return null;
         });
+        if (this.stopped() || saved?.scope !== this.scope) return;
 
-        this.responseHistoryStack = responseHistoryStack;
-        responseHistoryStacks.set(client, responseHistoryStack);
+        for (const item of saved.pending) {
+            const { subject, status, endDeviceLFDI } = item.response;
+            if (
+                endDeviceLFDI !== this.client.lfdi ||
+                item.until.getTime() <= Date.now()
+            ) {
+                continue;
+            }
+            this.pending.set(`${subject}:${status}`, item);
+        }
+        if (saved.pending.length !== this.pending.size) await this.save();
+        for (const [key, item] of this.pending) void this.send(key, item);
+    }
+
+    private async save() {
+        await cache
+            .set({ scope: this.scope, pending: [...this.pending.values()] })
+            .catch((error: unknown) => {
+                logger.warn(
+                    { error },
+                    'Failed to save pending DERControl responses',
+                );
+            });
     }
 
     public async respondDerControl({
@@ -51,72 +93,80 @@ export class DerControlResponseHelper {
         replyToHref,
         mRID,
         status,
-        requestConfig,
+        eventEnd,
     }: {
         responseRequired: ResponseRequiredType;
         replyToHref: string | undefined;
         mRID: string;
         status: ResponseStatus;
-        requestConfig?: SEP2PostOptions;
+        eventEnd?: Date;
     }) {
-        // if the DERControl does not require any response, we do not respond
-        if (responseRequired === (0 as ResponseRequiredType)) {
-            return;
-        }
-
-        // if the DERControl only wants message received events
-        // and we're sending anything other than EventReceived, we do not respond
         if (
-            responseRequired === ResponseRequiredType.MessageReceived &&
-            status !== ResponseStatus.EventReceived
+            responseRequired === (0 as ResponseRequiredType) ||
+            !replyToHref ||
+            (responseRequired === ResponseRequiredType.MessageReceived &&
+                status !== ResponseStatus.EventReceived)
         ) {
             return;
         }
 
-        // if the DERControl does not have a reply to URL
-        if (!replyToHref) {
-            return;
-        }
-
-        const historyKey: HistoryKey = { mRID, status };
-
-        // if we've already sent the same response, don't send it again
+        const createdDateTime = new Date();
+        await this.ready;
+        const key = `${mRID}:${status}`;
         if (
-            this.responseHistoryStack
-                .get()
-                .some((response) => deepEqual(response, historyKey))
+            this.stopped() ||
+            this.pending.has(key) ||
+            this.sent.get().includes(key)
         ) {
             return;
         }
 
-        this.responseHistoryStack.push(historyKey);
+        const item = {
+            replyToHref,
+            response: {
+                createdDateTime,
+                endDeviceLFDI: this.client.lfdi,
+                status,
+                subject: mRID,
+            },
+            // Keep Energex's event-end retry window for EventStarted.
+            until:
+                eventEnd ??
+                new Date(createdDateTime.getTime() + submissionWindowMs),
+        };
+        this.pending.set(key, item);
+        await this.save();
+        await this.send(key, item);
+    }
 
-        const response = generateDerControlResponse({
-            createdDateTime: new Date(),
-            endDeviceLFDI: this.client.lfdi,
-            status,
-            subject: mRID,
-        });
-
-        this.logger.debug(
-            { controlMRID: mRID, responseRequired, replyToHref, response },
-            'Sending DERControl response',
-        );
-
-        const xml = objectToXml(response);
-
+    private async send(key: string, item: Pending) {
+        const { signal } = this.controller;
+        if (this.stopped()) return;
+        const { response, replyToHref, until } = item;
         try {
-            await this.client.post(replyToHref, xml, requestConfig);
+            if (Date.now() < until.getTime()) {
+                const xml = objectToXml(generateDerControlResponse(response));
+                await this.client.post(replyToHref, xml, {
+                    signal,
+                    retry: {
+                        until,
+                        eventStarted:
+                            response.status === ResponseStatus.EventStarted,
+                    },
+                });
+                this.sent.push(key);
+            }
         } catch (error) {
-            this.logger.error(
-                {
-                    error: sanitizeRequestError(error),
-                    mRID,
-                    status,
-                    response,
-                },
+            if (this.stopped()) return;
+            logger.error(
+                { error: sanitizeRequestError(error), response },
                 'Failed to send DERControl response',
             );
         }
+        // Got owns transient retries through the deadline. A stopped setpoint
+        // leaves the pending snapshot for the next coordinator.
+        if (this.stopped()) return;
+        this.pending.delete(key);
+        await this.save();
     }
 }

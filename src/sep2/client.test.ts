@@ -270,6 +270,46 @@ describe('request retries', () => {
         await expect(request).resolves.toMatchObject({ statusCode: 201 });
     });
 
+    it('retries control responses with backoff and preserves the original body', async () => {
+        const bodies: string[] = [];
+        server.use(
+            http.post('http://example.com/control', async ({ request }) => {
+                bodies.push(await request.text());
+                return new HttpResponse(null, {
+                    status: bodies.length === 1 ? 503 : 201,
+                });
+            }),
+        );
+        const result = sep2Client.post('/control', '<response/>', {
+            retry: { until: new Date(Date.now() + 300_000) },
+        });
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(bodies).toEqual(['<response/>']);
+        await vi.advanceTimersByTimeAsync(2_001);
+        await expect(result).resolves.toMatchObject({ statusCode: 201 });
+        expect(bodies).toEqual(['<response/>', '<response/>']);
+    });
+
+    it('leaves forbidden control responses to discovery without retrying the old address', async () => {
+        const forbidden = vi.fn();
+        sep2Client.once('forbiddenError', forbidden);
+        server.use(
+            http.post(
+                'http://example.com/old-response',
+                () => new HttpResponse(null, { status: 403 }),
+            ),
+        );
+        await expect(
+            sep2Client.post('/old-response', '<response/>', {
+                retry: {
+                    until: new Date(Date.now() + 300_000),
+                    eventStarted: true,
+                },
+            }),
+        ).rejects.toThrow();
+        expect(forbidden).toHaveBeenCalledTimes(1);
+    });
+
     it('does not schedule a POST retry after the control event ends', async () => {
         let attempts = 0;
         server.use(
