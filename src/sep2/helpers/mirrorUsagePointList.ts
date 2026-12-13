@@ -18,12 +18,16 @@ export class MirrorUsagePointListHelper {
     private mirrorUsagePointSite: MirrorUsagePointSiteHelper;
     private mirrorUsagePointDer: MirrorUsagePointDerHelper;
 
-    constructor(options: { client: SEP2Client; nmi?: string }) {
-        this.client = options.client;
+    constructor({ client }: { client: SEP2Client }) {
+        this.client = client;
 
-        this.mirrorUsagePointSite = new MirrorUsagePointSiteHelper(options);
+        this.mirrorUsagePointSite = new MirrorUsagePointSiteHelper({
+            client,
+        });
 
-        this.mirrorUsagePointDer = new MirrorUsagePointDerHelper(options);
+        this.mirrorUsagePointDer = new MirrorUsagePointDerHelper({
+            client,
+        });
     }
 
     updateHref({ href }: { href: string }) {

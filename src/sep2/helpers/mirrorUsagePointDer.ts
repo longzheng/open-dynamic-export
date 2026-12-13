@@ -451,8 +451,8 @@ export class MirrorUsagePointDerHelper extends MirrorUsagePointHelperBase<
         string
     >;
 
-    constructor(options: { client: SEP2Client; nmi?: string }) {
-        super(options);
+    constructor({ client }: { client: SEP2Client }) {
+        super({ client });
 
         this.mirrorMeterReadingMrids = objectFromEntriesWithType(
             objectEntriesWithType(mirrorMeterReadingDefinitions).map(
