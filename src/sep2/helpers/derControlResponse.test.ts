@@ -219,3 +219,95 @@ it('honours a 429 Retry-After across a coordinator restart', async () => {
         vi.useRealTimers();
     }
 });
+
+it('rejects invalid addresses before saving and salvages valid entries from a mixed snapshot', async () => {
+    const first = new DerControlResponseHelper(client);
+    await first.respondDerControl({ ...received, replyToHref: 'relative' });
+    expect(post).not.toHaveBeenCalled();
+    await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' });
+    const sending = Promise.all([
+        first.respondDerControl({
+            ...received,
+            mRID: 'other',
+            replyToHref: '/other',
+        }),
+        first.respondDerControl(received),
+    ]);
+    first.destroy();
+    await sending;
+    const saved = await readFile(path, 'utf8');
+    await writeFile(path, saved.replace('"/other"', '"relative"'));
+    const restarted = new DerControlResponseHelper(client);
+    await restarted.ready;
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0]?.[0]).toBe(received.replyToHref);
+    await vi.waitFor(async () =>
+        expect(await readFile(path, 'utf8')).toContain('"pending":[]'),
+    );
+    restarted.destroy();
+});
+
+it('waits for a different reply address after a 403 and resumes all affected statuses across restart', async () => {
+    vi.useFakeTimers();
+    const requests: { path: string; xml: string }[] = [];
+    const server = setupServer(
+        http.post(client.host + '/*', async ({ request }) => {
+            const href = new URL(request.url).pathname;
+            requests.push({ path: href, xml: await request.text() });
+            return new HttpResponse(null, {
+                status: href === '/new' ? 201 : 403,
+            });
+        }),
+    );
+    server.listen({ onUnhandledFrame: 'error' });
+    const live = new SEP2Client({
+        host: client.host,
+        cert: mockCert,
+        key: mockKey,
+        pen: '12345',
+    });
+    const first = new DerControlResponseHelper(live);
+    let restarted: DerControlResponseHelper | undefined;
+    try {
+        await first.respondDerControl(received);
+        await first.respondDerControl({
+            ...received,
+            status: ResponseStatus.EventStarted,
+            eventEnd: new Date(Date.now() + 60_000),
+        });
+        first.destroy();
+        restarted = new DerControlResponseHelper(live);
+        await restarted.respondDerControl(received);
+        expect(requests).toHaveLength(2);
+        await vi.advanceTimersByTimeAsync(10_000);
+        await restarted.respondDerControl({ ...received, replyToHref: '/new' });
+        await restarted.respondDerControl({ ...received, replyToHref: '/new' });
+        expect(requests).toHaveLength(4);
+        expect(requests.slice(2).map((r) => r.path)).toEqual(['/new', '/new']);
+        expect(
+            requests
+                .slice(2)
+                .map((r) => r.xml)
+                .sort(),
+        ).toEqual(
+            requests
+                .slice(0, 2)
+                .map((r) => r.xml)
+                .sort(),
+        );
+        expect(await readFile(path, 'utf8')).toContain('"pending":[]');
+
+        const expiring = { ...received, mRID: 'expiring' };
+        await restarted.respondDerControl(expiring);
+        expect(requests).toHaveLength(5);
+        await vi.advanceTimersByTimeAsync(300_000);
+        await restarted.respondDerControl({ ...expiring, replyToHref: '/new' });
+        expect(requests).toHaveLength(5);
+        expect(await readFile(path, 'utf8')).toContain('"pending":[]');
+    } finally {
+        first.destroy();
+        restarted?.destroy();
+        vi.useRealTimers();
+        server.close();
+    }
+});

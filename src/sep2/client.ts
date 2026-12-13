@@ -152,6 +152,18 @@ export class SEP2Client extends EventEmitter<SEP2ClientEvents> {
             signal,
             ...(retryUntil !== undefined && {
                 timeout: { request: 15_000 },
+                hooks: {
+                    beforeRetry: [
+                        () => {
+                            // The process may have been suspended while Got waited.
+                            if (Date.now() >= retryUntil) {
+                                throw new Error(
+                                    'DERControl response retry window expired',
+                                );
+                            }
+                        },
+                    ],
+                },
             }),
             retry: {
                 ...(retryUntil !== undefined && {
@@ -170,12 +182,14 @@ export class SEP2Client extends EventEmitter<SEP2ClientEvents> {
                     // CSIP-AUS v1.2 §8.2 recommends at least ten seconds between attempts.
                     const base = retryUntil === undefined ? 100 : 5_000;
                     const backoff = Math.min(2 ** attemptCount * base, 30_000);
-                    const delay = Math.max(backoff, retryAfter ?? 0);
-                    const delayWithJitter = delay * (1 + Math.random() * 0.2);
-                    if (typeof retry !== 'object') return delayWithJitter;
-                    const nextAttempt = new Date(
-                        Date.now() + Math.ceil(delayWithJitter),
-                    );
+                    const jitter = 1 + Math.random() * 0.2;
+                    if (typeof retry !== 'object') {
+                        return Math.max(backoff, retryAfter ?? 0) * jitter;
+                    }
+                    // Jitter the local backoff only. Extending Retry-After
+                    // could unnecessarily push a response past its deadline.
+                    const delay = Math.max(backoff * jitter, retryAfter ?? 0);
+                    const nextAttempt = new Date(Date.now() + Math.ceil(delay));
                     if (nextAttempt >= retry.until) return 0;
                     await retry.onRetry?.(nextAttempt);
                     return Date.now() >= retry.until.getTime()

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { HTTPError } from 'got';
 import * as v from 'valibot';
 import type { SEP2Client } from '../client.js';
 import { pinoLogger } from '../../helpers/logger.js';
@@ -14,9 +15,11 @@ import { ResponseStatus } from '../models/responseStatus.js';
 import { sanitizeRequestError } from '../../helpers/sanitizeRequestError.js';
 import { objectToXml } from './xml.js';
 
+const replyToSchema = v.pipe(v.string(), v.startsWith('/'));
 const pendingSchema = v.object({
     response: derControlResponseSchema,
-    replyToHref: v.pipe(v.string(), v.startsWith('/')),
+    replyToHref: replyToSchema,
+    awaitingReplyTo: v.optional(v.boolean()),
     until: coerceDateSchema,
     nextAttempt: v.optional(coerceDateSchema),
 });
@@ -25,7 +28,7 @@ type Pending = v.InferOutput<typeof pendingSchema>;
 const historyLimit = 1000;
 const snapshotSchema = v.object({
     scope: v.string(),
-    pending: v.array(pendingSchema),
+    pending: v.array(v.unknown()),
     finished: v.pipe(v.array(v.string()), v.maxLength(historyLimit)),
 });
 
@@ -54,7 +57,7 @@ export class DerControlResponseHelper {
     private readonly finished = new CappedArrayStack<string>({
         limit: historyLimit,
     });
-    private readonly timers = new Set<NodeJS.Timeout>();
+    private readonly timers = new Map<string, NodeJS.Timeout>();
     private readonly controller = new AbortController();
     private readonly scope: string;
     private readonly cache;
@@ -79,7 +82,7 @@ export class DerControlResponseHelper {
 
     destroy() {
         this.controller.abort();
-        for (const timer of this.timers) clearTimeout(timer);
+        for (const timer of this.timers.values()) clearTimeout(timer);
         this.timers.clear();
     }
 
@@ -94,7 +97,13 @@ export class DerControlResponseHelper {
         if (saved?.scope !== this.scope) return;
         this.finished.push(...saved.finished);
 
-        for (const item of saved.pending) {
+        for (const entry of saved.pending) {
+            const parsed = v.safeParse(pendingSchema, entry);
+            if (!parsed.success) {
+                logger.warn('Discarding invalid cached DERControl response');
+                continue;
+            }
+            const item = parsed.output;
             const { subject, status, endDeviceLFDI } = item.response;
             const key = `${subject}:${status}`;
             if (endDeviceLFDI !== this.client.lfdi) continue;
@@ -149,6 +158,13 @@ export class DerControlResponseHelper {
         }
 
         if (this.stopped()) return;
+        if (!v.is(replyToSchema, replyToHref)) {
+            logger.warn(
+                { mRID, status },
+                'Ignoring invalid DERControl reply address',
+            );
+            return;
+        }
         const createdDateTime = new Date();
         const key = `${mRID}:${status}`;
         const item = {
@@ -164,35 +180,63 @@ export class DerControlResponseHelper {
                 eventEnd ??
                 new Date(createdDateTime.getTime() + submissionWindowMs),
         };
-        const accepted = await serialize(this.scope, async () => {
-            if (this.pending.has(key) || this.finished.get().includes(key)) {
-                return false;
+        const deliveries = await serialize(this.scope, async () => {
+            const ready = new Map<string, Pending>();
+            // Each live poll reports EventReceived, even when a scheduler
+            // will never repeat the transition that got a 403.
+            let changed = false;
+            for (const [id, pending] of this.pending) {
+                if (
+                    pending.response.subject !== mRID ||
+                    (status !== ResponseStatus.EventReceived && id !== key) ||
+                    pending.replyToHref === replyToHref
+                ) {
+                    continue;
+                }
+
+                // Keep the latest address even if the previous POST is in flight.
+                pending.replyToHref = replyToHref;
+                changed = true;
+                if (pending.awaitingReplyTo) {
+                    pending.awaitingReplyTo = false;
+                    clearTimeout(this.timers.get(id));
+                    this.timers.delete(id);
+                    ready.set(id, pending);
+                }
             }
-            this.pending.set(key, item);
-            await this.save();
-            return true;
+            if (!this.pending.has(key) && !this.finished.get().includes(key)) {
+                this.pending.set(key, item);
+                ready.set(key, item);
+                changed = true;
+            }
+            if (changed) await this.save();
+            return ready;
         });
-        if (accepted) await this.send(key, item);
+        await Promise.all(
+            Array.from(deliveries, ([id, pending]) => this.send(id, pending)),
+        );
     }
 
-    private async send(key: string, item: Pending) {
+    private async send(key: string, item: Pending): Promise<void> {
         const { signal } = this.controller;
         if (this.stopped()) return;
         const { response, replyToHref, until } = item;
-        const remaining = (item.nextAttempt?.getTime() ?? 0) - Date.now();
+        // After a 403, wait for a new reply address or the original deadline.
+        const wakeAt = item.awaitingReplyTo ? until : item.nextAttempt;
+        const remaining = (wakeAt?.getTime() ?? 0) - Date.now();
         if (remaining > 0) {
             const timer = setTimeout(
                 () => {
-                    this.timers.delete(timer);
+                    this.timers.delete(key);
                     void this.send(key, item);
                 },
                 Math.min(remaining, 2_147_483_647),
             );
-            this.timers.add(timer);
+            this.timers.set(key, timer);
             return;
         }
         try {
-            if (Date.now() < until.getTime()) {
+            if (!item.awaitingReplyTo && Date.now() < until.getTime()) {
                 const xml = objectToXml(generateDerControlResponse(response));
                 await this.client.post(replyToHref, xml, {
                     signal,
@@ -212,6 +256,16 @@ export class DerControlResponseHelper {
             }
         } catch (error) {
             if (this.stopped()) return;
+            if (
+                error instanceof HTTPError &&
+                error.response.statusCode === 403
+            ) {
+                await serialize(this.scope, async () => {
+                    item.awaitingReplyTo = item.replyToHref === replyToHref;
+                    await this.save();
+                });
+                return this.send(key, item);
+            }
             logger.error(
                 { error: sanitizeRequestError(error), response },
                 'Failed to send DERControl response',
