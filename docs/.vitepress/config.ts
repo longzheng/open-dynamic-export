@@ -6,10 +6,9 @@ export default withMermaid(
     defineConfig({
         title: 'Open Dynamic Export',
         description:
-            'Free open source local solar inverter export control/curtailment',
+            'Open-source solar export control that runs on your local network',
         appearance: 'force-dark',
         cleanUrls: true,
-        ignoreDeadLinks: true,
         themeConfig: {
             // https://vitepress.dev/reference/default-theme-config
             logo: '/logo.svg',

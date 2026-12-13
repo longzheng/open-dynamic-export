@@ -1,167 +1,124 @@
 # Inverters
 
-One or more inverters can be configured to measure the site's generation measurements (real power, reactive power, voltage, frequency) and control the power output.
+Add one entry per inverter to the `inverters` array. Each device reports generation, voltage, frequency, ratings and status. The controller uses the combined readings of responding inverters. The optional `pollingIntervalMs` defaults to 200 milliseconds per device.
 
 [[toc]]
 
-## SMA
-
-SMA inverters support [SMA Modbus protocol](https://www.sma.de/en/products/product-features-interfaces/modbus-protocol-interface), however the register map differs across models.
-
-### config.json
-
-To configure a SMA inverter connection, add the following property to `config.json`
-
-```jsonc
-{
-    "inverters": [ // (array) required: list of inverters
-        {
-            "type": "sma", // (string) required: the type of inverter
-            "model": "core1", // (string) required: the model of the inverter
-            "connection": {
-                "type": "tcp", // (string) required: the type of connection (tcp, rtu)
-                "ip": "192.168.1.6", // (string) required: the IP address of the inverter
-                "port": 502 // (number) required: the Modbus TCP port of the inverter
-            },
-            "unitId": 1, // (number) required: the Modbus unit ID of the inverter,
-            "pollingIntervalMs": 200 // (number) optional: the polling interval in milliseconds, default 200
-        }
-    ],
-    ...
-}
-```
-
 ## SunSpec
 
-The SunSpec Modbus protocol is a widely adopted standard for communication for solar inverters. The protocol supports TCP, RTU and other transport layers. Compatibility is not well documented across inverter brands and models.
+Use a device with SunSpec models 1, one of 101–103, and 120, 121, 122 and 123. Enable Modbus on the inverter and check the unit ID and TCP port. For Fronius, see the [Modbus configuration walkthrough](https://github.com/longzheng/open-dynamic-export/wiki/Fronius-SunSpec-Modbus-configuration).
 
-The project requires SunSpec models `1`, `101` (or `102` or `103`), `120`, `121`, `122`, `123` to be supported.
-
-### config.json
-
-To configure a SunSpec inverter connection over TCP, add the following property to `config.json`
-
-```jsonc
+```json
 {
-    "inverters": [ // (array) required: list of inverters
+    "inverters": [
         {
-            "type": "sunspec", // (string) required: the type of inverter
+            "type": "sunspec",
             "connection": {
-                "type": "tcp", // (string) required: the type of connection (tcp, rtu)
-                "ip": "192.168.1.6", // (string) required: the IP address of the inverter
-                "port": 502 // (number) required: the Modbus TCP port of the inverter
+                "type": "tcp",
+                "ip": "192.168.1.6",
+                "port": 502
             },
-            "unitId": 1, // (number) required: the Modbus unit ID of the inverter,
-            "pollingIntervalMs": 200 // (number) optional: the polling interval in milliseconds, default 200
+            "unitId": 1,
+            "pollingIntervalMs": 200
         }
-    ],
-    ...
+    ]
 }
 ```
 
-For SunSpec over RTU, you need to modify the `connection`
+Run `pnpm run debug:sunspec-discovery` from a configured Node.js checkout to inspect the models exposed by SunSpec devices.
 
-```jsonc
+## SMA
+
+The SMA integration uses the Core1 register map. Set `model` to `core1` and use the unit ID configured on your device.
+
+```json
+{
+    "inverters": [
+        {
+            "type": "sma",
+            "model": "core1",
             "connection": {
-                "type": "rtu", // (string) required: the type of connection (tcp, rtu)
-                "path": "/dev/ttyUSB0",  // (string) required: the path to the serial port
-                "baudRate": 9600 // (number) required: the baud rate of the serial port
+                "type": "tcp",
+                "ip": "192.168.1.6",
+                "port": 502
             },
+            "unitId": 1,
+            "pollingIntervalMs": 200
+        }
+    ]
+}
 ```
 
-### Fronius
+## Modbus connections
 
-To enable SunSpec/Modbus on Fronius inverters, you'll need to access the inverter's local web UI and [enable the Modbus TCP option](https://github.com/longzheng/open-dynamic-export/wiki/Fronius-SunSpec-Modbus-configuration).
+Both integrations accept TCP or serial RTU. TCP requires an IPv4 address and port. For devices sharing a connection, set each device’s `unitId` (1–255, default 1).
+
+For RTU, replace the TCP `connection` inside the inverter or meter entry with the following field. The serial path must be accessible to the running process. Match the device baud rate (up to 115200).
+
+```json
+{
+    "connection": {
+        "type": "rtu",
+        "path": "/dev/ttyUSB0",
+        "baudRate": 9600
+    }
+}
+```
 
 ## MQTT
 
 > [!WARNING]
-> The MQTT inverter configuration does not support control. It is designed for systems which will monitor the API or "publish" active limit output to apply inverter control externally.
+> MQTT inverters provide readings only. Set `inverterControl.enabled` to `false` to avoid control errors. This disables writes for every inverter. An external controller can read the [published limits](/configuration/publish).
 
-A MQTT topic can be read to get the inveter measurements.
+Subscribe to one topic per inverter. Broker credentials are optional. The poller reuses the last valid message across reconnects and timestamps it at polling time. Monitor upstream freshness separately.
 
-To configure a MQTT inverter connection, add the following property to `config.json`
-
-```jsonc
+```json
 {
     "inverters": [
         {
-            "type": "mqtt", // (string) required: the type of inverter
-            "host": "mqtt://192.168.1.2", // (string) required: the MQTT broker host
-            "username": "user", // (string) optional: the MQTT broker username
-            "password": "password", // (string) optional: the MQTT broker password
-            "topic": "inverters/1", // (string) required: the MQTT topic to read
-            "pollingIntervalMs": 200 // (number) optional: the polling interval in milliseconds, default 200
+            "type": "mqtt",
+            "host": "mqtt://192.168.1.2",
+            "username": "user",
+            "password": "password",
+            "topic": "inverters/1",
+            "pollingIntervalMs": 200
         }
     ]
-    ...
 }
 ```
 
-The MQTT topic must contain a JSON message that meets the following schema
+### Inverter message
 
-```jsonc
+Send all fields shown below. Positive real power means generation. Use watts, volt-amperes, reactive volt-amperes, volts and hertz. Unavailable phase voltages and the two nullable settings can be `null`.
+
+```json
 {
     "inverter": {
-        // Positive values = inverter exporting (producing) real power.
-        // Negative values = inverter importing (consuming) real power.
-        // This is the total/net real power across all phases.
         "realPower": 1234.5,
-
-        // Reactive power (var). Sign convention depends on the upstream system.
         "reactivePower": 120.0,
-
-        // Per-phase voltages in volts.
-        // Nullable because some devices/reporting modes don’t provide per-phase values.
         "voltagePhaseA": 230.4,
         "voltagePhaseB": null,
         "voltagePhaseC": null,
-
-        // Grid frequency in Hz.
-        "frequency": 50.0,
+        "frequency": 50.0
     },
-
     "nameplate": {
-        // Type of DER device (enum).
-        // Allowed numeric values:
-        // - 4  = PV (solar)
-        // - 82 = PV_STOR (solar + storage)
         "type": 4,
-
-        // Device nameplate limits (capability ratings).
         "maxW": 5000,
         "maxVA": 5500,
-        "maxVar": 2000,
+        "maxVar": 2000
     },
-
     "settings": {
-        // Currently configured export/production limit in watts.
         "maxW": 5000,
-
-        // Optional configured limits; null if not set / not supported.
         "maxVA": null,
-        "maxVar": null,
+        "maxVar": null
     },
-
     "status": {
-        // Operational mode status (enum).
-        // Allowed numeric values:
-        // - 0 = Not applicable / Unknown
-        // - 1 = Off
-        // - 2 = Operational mode
-        // - 3 = Test mode
         "operationalModeStatus": 2,
-
-        // Connection / availability / operating state bitmap (bitwise enum).
-        // This is an integer whose bits may be combined:
-        // - (1 << 0) = 1  => Connected
-        // - (1 << 1) = 2  => Available
-        // - (1 << 2) = 4  => Operating
-        // - (1 << 3) = 8  => Test
-        // - (1 << 4) = 16 => Fault / Error
-        //
-        // Example: 1 + 2 + 4 = 7 means Connected + Available + Operating.
-        "genConnectStatus": 7,
-    },
+        "genConnectStatus": 7
+    }
 }
 ```
+
+- `nameplate.type` is 4 for PV or 82 for PV with storage.
+- `operationalModeStatus` is 0 for unknown, 1 for off, 2 for operational or 3 for test.
+- `genConnectStatus` combines flags for connected (1), available (2), operating (4), test (8) and fault (16). A value of 7 sets the first three flags.

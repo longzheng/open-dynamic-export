@@ -1,27 +1,20 @@
 # Battery
 
-An **optional** battery can be configured to adjust the controller behaviour.
-
-[[toc]]
+Some batteries start charging only when they detect surplus solar power. A zero or very low export limit can prevent that surplus from appearing.
 
 ## Charge buffer
 
-In export limited scenarios, a "solar soaking" battery may not be able to charge correctly if the export limit is very low or zero. To allow the battery to charge, a minimum charge buffer can be configured which will override the export limit if it is below the configured watts.
+The optional `battery` section sets a floor on an active export limit. Omit the section to leave the selected limit unchanged.
 
-To configure a charge buffer, add the following property to `config.json`
-
-```jsonc
+```json
 {
-    "battery": {
-        "chargeBufferWatts": 100 // (number) required: the minimum charge buffer in watts
-    }
-    ...
+    "battery": { "chargeBufferWatts": 100 }
 }
 ```
 
-> [!IMPORTANT]
-> Users on dynamic export connections MUST NOT set a high charge buffer which may violate your connection agreement for dynamic export limits.
+With this setting, a 0 W or 50 W export limit becomes 100 W and the active source becomes `batteryChargeBuffer`. A 500 W limit stays at 500 W. If there is no export limit, the buffer creates none. Generation and disconnect constraints still apply.
 
-**Why doesn't the controller know if the battery is charged?**
+> [!WARNING]
+> The buffer can override a fixed, Amber, MQTT or utility export cap even when the battery is full. Leave it out if this could exceed your connection agreement or if you require zero export.
 
-Since the controller does not have direct control of batteries (especially batteries without an API e.g. Tesla Powerwall), it is not possible to know if the battery is configured for charging. Even if the battery SOC is known, it is possible the battery may be configured with a lower SOC cap or VPP mode which overrides the charging behaviour.
+Open Dynamic Export does not command the battery or check its state of charge before applying the buffer. Use a [site meter](/configuration/meter) at the grid connection so charging and discharging are included in measured grid flow.

@@ -4,11 +4,11 @@ layout: home
 
 hero:
     name: 'Open Dynamic Export'
-    tagline: Free open source local solar inverter export control/curtailment
+    tagline: Open-source solar export control that runs on your local network
     actions:
         - theme: brand
           text: User guide
-          link: /guide
+          link: /guide/
         - theme: alt
           text: Source code
           link: https://github.com/longzheng/open-dynamic-export
@@ -17,12 +17,15 @@ hero:
         alt: Open Dynamic Export
 
 features:
-    - title: Dynamic/flexible export control
-      details: Certified CSIP-AUS/SEP2 client for Australian DNSP dynamic connections
-    - title: Fixed/zero export
-      details: Load-following export control
-    - title: Negative feed-in
-      details: Limit export when Amber charges for feed-in
+    - title: Fixed and zero export
+      details: Adjust solar generation as site demand changes. Monitor your meter and inverters in the local dashboard.
+      link: /configuration/inverter-control
+    - title: Dynamic connections
+      details: Direct distributor support for self-hosted ODE is limited. Check CSIP-AUS eligibility and existing Queensland connections.
+      link: /csip-aus/
+    - title: Amber and MQTT
+      details: Limit export when Amber charges for feed-in or supply your own limits over MQTT.
+      link: /configuration/setpoints
 ---
 
 <div class="img-dashboard">
@@ -41,7 +44,7 @@ features:
 }
 
 .VPImage.image-src {
-  width: 100%; 
+  width: 100%;
 }
 
 .img-dashboard {

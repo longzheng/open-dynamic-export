@@ -1,161 +1,112 @@
 # Site meter
 
-One site meter can be configured to measure the site's import/export measurements (real power, reactive power, voltage, frequency).
+Configure one `meter` for the site. Positive net real power means grid import and negative means grid export. All integrations accept `pollingIntervalMs`, which defaults to 200 milliseconds. Device response time can slow polling.
 
 [[toc]]
 
-## MQTT
+## SunSpec
 
-A MQTT topic can be read to get the site's import/export measurements.
+Use model 1 and one of 201, 202 or 203. The meter can share an inverter’s TCP address with a separate unit ID. Set `location` to match the wiring.
 
-To configure a MQTT meter connection, add the following property to `config.json`
+- `feedin` measures power at the grid connection.
+- `consumption` measures site consumption. The controller subtracts solar generation to derive grid flow. Use a feed-in meter on sites with batteries because this calculation cannot account for battery power.
 
-```jsonc
+```json
 {
     "meter": {
-        "type": "mqtt", // (string) required: the type of meter
-        "host": "mqtt://192.168.1.2", // (string) required: the MQTT broker host
-        "username": "user", // (string) optional: the MQTT broker username
-        "password": "password", // (string) optional: the MQTT broker password
-        "topic": "site", // (string) required: the MQTT topic to read
-        "pollingIntervalMs": 200 // (number) optional: the polling interval in milliseconds, default 200
+        "type": "sunspec",
+        "connection": {
+            "type": "tcp",
+            "ip": "192.168.1.6",
+            "port": 502
+        },
+        "unitId": 240,
+        "location": "feedin",
+        "pollingIntervalMs": 200
     }
-    ...
 }
 ```
 
-The MQTT topic must contain a JSON message that meets the following schema
-
-```jsonc
-{
-    // Site-level power snapshot (CSIP-AUS site sample aligned).
-    //
-    // Sign convention for site real/reactive power:
-    //   Positive = site import (consuming from grid)
-    //   Negative = site export (producing to grid)
-    //
-    // realPower and reactivePower are tagged unions:
-    //   - { "type": "perPhaseNet", ... }  // per-phase values may exist AND a required net value exists
-    //   - { "type": "noPhase", "net": ... } // only a net value exists (no per-phase breakdown)
-    "realPower": {
-        "type": "perPhaseNet",
-        // Per-phase values (nullable if not available).
-        // Units typically watts (W) for realPower.
-        "phaseA": 1200.0,
-        "phaseB": null,
-        "phaseC": null,
-
-        // Required net/total across phases.
-        // Positive = importing; negative = exporting.
-        "net": 1200.0,
-    },
-
-    "reactivePower": {
-        "type": "noPhase",
-        // Units typically vars (var) for reactivePower.
-        // Positive/negative meaning depends on your upstream convention,
-        // but the schema sign convention comment applies the same way.
-        "net": 80.0,
-    },
-
-    // Voltage is per-phase only (not nettable).
-    "voltage": {
-        "type": "perPhase",
-        // Units typically volts (V). Nullable per-phase values if not available.
-        "phaseA": 230.4,
-        "phaseB": 229.9,
-        "phaseC": null,
-    },
-
-    // Frequency in Hz; nullable if not available.
-    "frequency": 50.0,
-}
-```
+Both SunSpec and SMA accept the same [TCP and RTU connection settings](/configuration/inverters#modbus-connections) as inverters.
 
 ## SMA
 
-SMA inverters support [SMA Modbus protocol](https://www.sma.de/en/products/product-features-interfaces/modbus-protocol-interface), however the register map differs across models.
+The Core1 integration reads grid metering registers directly. Use the device’s Modbus unit ID. The `location` field applies only to SunSpec.
 
-### config.json
-
-To configure a SMA inverter with meter connection, add the following property to `config.json`
-
-```jsonc
+```json
 {
     "meter": {
-        "type": "sma", // (string) required: the type of meter
-        "model": "core1", // (string) required: the model of the inverter
+        "type": "sma",
+        "model": "core1",
         "connection": {
-            "type": "tcp", // (string) required: the type of connection (tcp, rtu)
-            "ip": "192.168.1.6", // (string) required: the IP address of the inverter
-            "port": 502 // (number) required: the Modbus TCP port of the inverter
+            "type": "tcp",
+            "ip": "192.168.1.6",
+            "port": 502
         },
-        "unitId": 240, // (number) required: the SunSpec unit ID of the meter
-        "location": "feedin", // (string) optional: the location of the meter (feedin or consumption),
-        "pollingIntervalMs": 200 // (number) optional: the polling interval in milliseconds, default 200
+        "unitId": 240,
+        "pollingIntervalMs": 200
     }
-    ...
 }
 ```
-
-## SunSpec
-
-The SunSpec Modbus protocol is a widely adopted standard for communication for solar inverters. The protocol supports TCP, RTU and other transport layers. Compatibility is not well documented across inverter brands and models.
-
-Inverters that have an integrated meter may expose a meter via the SunSpec models as well.
-
-The project requires SunSpec models `1`, `201` (or `202`, `203`) to be supported.
-
-### config.json
-
-To configure a SunSpec meter connection over TCP, add the following property to `config.json`
-
-```jsonc
-{
-    "meter": {
-        "type": "sunspec", // (string) required: the type of meter
-        "connection": {
-            "type": "tcp", // (string) required: the type of connection (tcp, rtu)
-            "ip": "192.168.1.6", // (string) required: the IP address of the inverter
-            "port": 502 // (number) required: the Modbus TCP port of the inverter
-        },
-        "unitId": 240, // (number) required: the SunSpec unit ID of the meter
-        "location": "feedin", // (string) optional: the location of the meter (feedin or consumption),
-        "pollingIntervalMs": 200,  // (number) optional: the polling interval in milliseconds, default 200
-    }
-    ...
-}
-```
-
-For SunSpec over RTU, you need to modify the `connection`
-
-```jsonc
-            "connection": {
-                "type": "rtu", // (string) required: the type of connection (tcp, rtu)
-                "path": "/dev/ttyUSB0",  // (string) required: the path to the serial port
-                "baudRate": 9600 // (number) required: the baud rate of the serial port
-            },
-```
-
-The `location` property can be used to specify the location of the meter, which can be either `feedin` (measuring site import/export) or `consumption` (measuring site consumption). For consumption meters, the site measurements are derived by calculating the difference between generation and consumption values.
-
-> [!WARNING]
-> Sites with batteries does not support consumption meters due to the inability to measure battery power. The site meter must be installed in the feedin path.
-
-### Fronius
-
-To enable SunSpec/Modbus on Fronius inverters/meter, you'll need to access the inverter's local web UI and [enable the Modbus TCP option](https://github.com/longzheng/open-dynamic-export/wiki/Fronius-SunSpec-Modbus-configuration).
 
 ## Tesla Powerwall 2
 
-Sites with a Tesla Powerwall 2 can use the Backup Gateway 2's meter and local API.
+Use the Backup Gateway 2 local IP address and customer password. The optional request timeout defaults to 2 seconds. This integration reads grid flow only and does not control charging.
 
-```jsonc
+```json
+{
     "meter": {
-        "type": "powerwall2", // (string) required: the type of meter
-        "ip": "192.168.1.68", // (string) required: the IP address of the Powerwall 2 Gateway
-        "password": "ABCDE" // (string) required: the password to access the Powerwall 2 API (the last 5 characters of the password sticker),
-        "pollingIntervalMs":  // (number) optional: the polling interval in milliseconds, default 200
+        "type": "powerwall2",
+        "ip": "192.168.1.68",
+        "password": "YOUR_GATEWAY_PASSWORD",
+        "timeoutSeconds": 2,
+        "pollingIntervalMs": 200
     }
-    ...
+}
 ```
+
+## MQTT
+
+Subscribe to a topic carrying site readings. Broker credentials are optional. The subscriber keeps the last valid message through reconnects and invalid updates.
+
+```json
+{
+    "meter": {
+        "type": "mqtt",
+        "host": "mqtt://192.168.1.2",
+        "username": "user",
+        "password": "password",
+        "topic": "site",
+        "pollingIntervalMs": 200
+    }
+}
+```
+
+### Site message
+
+Send real power in watts, reactive power in var, voltage in volts and frequency in hertz. Both power objects require `net`. Use `noPhase` for totals alone or `perPhaseNet` with all three phase fields. Use `null` for unknown phase values or frequency.
+
+```json
+{
+    "realPower": {
+        "type": "perPhaseNet",
+        "phaseA": 1200.0,
+        "phaseB": null,
+        "phaseC": null,
+        "net": 1200.0
+    },
+    "reactivePower": {
+        "type": "noPhase",
+        "net": 80.0
+    },
+    "voltage": {
+        "type": "perPhase",
+        "phaseA": 230.4,
+        "phaseB": 229.9,
+        "phaseC": null
+    },
+    "frequency": 50.0
+}
+```
+
+An optional top-level `date` string can carry the observation time, for example `2026-01-01T00:00:00Z`. If it is missing or invalid, [published meter readings](/configuration/publish#meter-readings) use the message receipt time.

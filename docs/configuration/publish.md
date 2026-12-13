@@ -1,139 +1,100 @@
-# Publish
+# Publishing and monitoring
 
-Optionally publish active limits and meter readings to an external system.
+Use the local API to inspect live state. MQTT publishing and InfluxDB logging are optional and independent.
 
 [[toc]]
 
-## REST API/OpenAPI
+## REST API and OpenAPI
 
-The active limits (and other metrics and configurations) can be accessed from the `http://<host>:3000/coordinator/status` "coordinator status" REST API.
+Use the dashboard origin, for example `http://localhost:3000`, with the following paths.
 
-You can access the API documentation/OpenAPI schema at `http://<host>:3000/docs`. The server port can be configured in the `.env` `SERVER_PORT`.
+| Path                      | Contents                                                                               |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| `/api/docs`               | Interactive API reference                                                              |
+| `/api/docs/swagger.json`  | OpenAPI document                                                                       |
+| `/api/coordinator/status` | Running state, readings, per-source limits, selected limits and inverter configuration |
+| `/api/csipAus/status`     | Connection, identifiers, polling history, programs and fallback limits                 |
+| `/api/sunspec/data`       | SunSpec device data                                                                    |
+
+Keep access restricted to trusted clients. The API also allows coordinator start and stop requests without authentication.
 
 ## MQTT
 
-Write active limits, CSIP-AUS data and meter readings to MQTT topics.
-Published MQTT messages are not retained. Control updates are published even if the payload has not changed.
+Set the main topic in `publish.mqtt.topic`. Credentials and the two topic overrides are optional. Messages are non-retained. Control updates can repeat even when values are unchanged.
 
-To configure a MQTT output, add the following property to `config.json`
-
-```jsonc
+```json
 {
     "publish": {
         "mqtt": {
-            "host": "mqtt://192.168.1.2", // (string) required: the MQTT broker host
-            "username": "user", // (string) optional: the MQTT broker username
-            "password": "password", // (string) optional: the MQTT broker password
-            "topic": "limits", // (string) required: the MQTT topic to write active limits to
-            "csipAus": "limits/csipAus", // (string) optional: defaults to <topic>/csipAus
-            "meters": "limits/meters" // (string) optional: defaults to <topic>/meters
+            "host": "mqtt://192.168.1.2",
+            "username": "user",
+            "password": "password",
+            "topic": "limits",
+            "csipAus": "limits/csipAus",
+            "meters": "limits/meters"
         }
     }
-    ...
 }
 ```
 
-The active limits MQTT topic will contain a JSON message that meets the following schema
+### Active limits
 
-```jsonc
+The main topic contains the selected value and source for each active [control mode](/configuration/setpoints#control-modes). Unset fields are omitted. An empty object means no active limits. Sources include `fixed`, `mqtt`, `csipAus`, `negativeFeedIn` and `batteryChargeBuffer`.
+
+```json
 {
-    // Active inverter control limits currently in effect.
-    //
-    // Each field is either:
-    //   - undefined (no active control / not currently applied), OR
-    //   - an object { value: <boolean|number>, source: <InverterControlTypes> }
-    //
-    // InverterControlTypes:
-    //   "fixed" | "mqtt" | "csipAus" | "negativeFeedIn" | "batteryChargeBuffer"
-
-    // Energize / enable inverter operation.
-    "opModEnergize": {
-        "value": true,
-        "source": "csipAus",
-    },
-
-    // Connect/disconnect inverter to/from grid (or enable grid connection mode).
     "opModConnect": {
         "value": true,
-        "source": "fixed",
+        "source": "fixed"
     },
-
-    // Generation limit in watts (W).
+    "opModEnergize": {
+        "value": true,
+        "source": "fixed"
+    },
     "opModGenLimW": {
         "value": 5000,
-        "source": "fixed",
+        "source": "csipAus"
     },
-
-    // Export limit in watts (W).
     "opModExpLimW": {
         "value": 0,
-        "source": "negativeFeedIn",
-    },
-
-    // Import limit in watts (W).
-    "opModImpLimW": undefined,
-
-    // Load limit in watts (W).
-    "opModLoadLimW": {
-        "value": 3000,
-        "source": "batteryChargeBuffer",
-    },
+        "source": "negativeFeedIn"
+    }
 }
 ```
+
+### CSIP-AUS
 
 The CSIP-AUS base topic defaults to `<topic>/csipAus`.
 It contains the CSIP-AUS connection status, current limit, default limits, DERSettings `setGradW` value, and scheduled controls.
 
 `connected` reflects DeviceCapability polling. ODE can continue publishing the current limit and schedule during a utility connection outage. `defaultLimits` holds the fallback before ramping, even when a scheduled control is active. Its `source` is `defaultDerControl` for a utility default or `fixedDefault` when ODE uses the configured fallback. Unspecified fields are omitted. `defaultLimits` is `null` when no fallback is available.
 
-```jsonc
+The example shows a utility default with no scheduled events. A `setGradW` of 28 represents 0.28% per second.
+
+```json
 {
     "connected": true,
     "limit": {
         "source": "csipAus",
-        "opModEnergize": true,
-        "opModConnect": true,
-        "opModGenLimW": 5000,
-        "opModExpLimW": 5000,
-        "opModImpLimW": undefined,
-        "opModLoadLimW": undefined,
+        "opModExpLimW": 1500
     },
     "defaultLimits": {
         "source": "defaultDerControl",
-        "opModExpLimW": 1500,
-        "opModImpLimW": 0,
+        "opModExpLimW": 1500
     },
-    // DERSettings setGradW in hundredths of a percent per second.
-    // 28 means a 0.28% per second active power ramp rate.
     "setGradW": 28,
     "schedules": {
-        "opModExpLimW": [
-            {
-                "startInclusive": "2026-01-01T00:00:00.000Z",
-                "endExclusive": "2026-01-01T01:00:00.000Z",
-                "effectiveStartInclusive": "2026-01-01T00:00:00.000Z",
-                "effectiveEndExclusive": "2026-01-01T01:00:00.000Z",
-                "randomizeStart": undefined,
-                "randomizeDuration": undefined,
-                "mRID": "control-1",
-                "derControlBase": {
-                    "opModExpLimW": {
-                        "value": 5000,
-                        "multiplier": 0,
-                    },
-                },
-                "responseRequired": "00",
-                "replyToHref": "/edev/1/rsps",
-            },
-        ],
+        "opModExpLimW": [],
         "opModGenLimW": [],
         "opModImpLimW": [],
         "opModLoadLimW": [],
         "opModEnergize": [],
-        "opModConnect": [],
-    },
+        "opModConnect": []
+    }
 }
 ```
+
+### Meter readings
 
 The meters topic defaults to `<topic>/meters`. A new site or inverter reading publishes a snapshot with these fields.
 
@@ -144,3 +105,11 @@ The meters topic defaults to `<topic>/meters`. A new site or inverter reading pu
 Power readings in `realPower.net` are in watts. `site` and `solar` include active power, reactive power, voltage and frequency. A missing reading is `null`. `load` requires values from both inputs.
 
 Each reading has an ISO 8601 `date`. For an MQTT site meter that omits its timestamp, ODE uses the time it received the reading. `load.date` is the older of the two input timestamps so consumers can detect stale input.
+
+## InfluxDB
+
+Use a dedicated bucket and back it up before upgrading. Review [automatic migration and retention](/guide/#influxdb-history) before enabling logging. The token needs permission to read and write data, manage buckets and create tasks.
+
+For an existing InfluxDB 2 server, set `INFLUXDB_HOST` (hostname only), `INFLUXDB_PORT`, `INFLUXDB_ADMIN_TOKEN`, `INFLUXDB_ORG` and `INFLUXDB_BUCKET` in `.env`. Logging stays disabled if any of these values are missing. The client uses HTTP.
+
+To run the bundled service, uncomment the `influxdb` service and the application’s `depends_on` block in `docker-compose.yml`. Enable all `INFLUXDB_*` entries in `.env`, including the initial username and password. Use `influxdb` as the host, replace the example credentials and token, then run `docker compose up -d`.
