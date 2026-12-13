@@ -114,6 +114,20 @@ openssl ecparam -name secp256r1 -genkey -noout -out mica_key.pem
 openssl req -new -key mica_key.pem -out mica_cert_req.csr -sha256 -subj "/"
 ```
 
+## Publishing a release
+
+In GitHub Actions, select **Start release → Run workflow** on `main` and choose
+`patch`, `minor` or `major`. The workflow runs CI and tags the tested commit using
+the latest stable GitHub release as the version baseline. The commit must be
+ahead of that release.
+
+Follow the separate **Publish Docker image** run for the new tag. It publishes
+the AMD64 and ARM64 images to Docker Hub, then creates a GitHub release with
+generated notes. Pushing a stable `vX.Y.Z` tag manually also starts this workflow.
+
+If publishing fails after the tag is created, rerun **Publish Docker image**
+for that tag before starting another release. Existing release notes are preserved.
+
 ## Motivation
 
 My parents living in Queensland have a solar PV system and was required to move to Energex's dynamic connection to install an Tesla Powerwal battery because the total inverter capacity was >10kVA. A requirement of the dynamic connection is the use of a "complaint provider" (SEP2 client/device) to manage the solar inverters to meet dynamic export rules.

@@ -93,3 +93,27 @@ jobs:
                   docker buildx imagetools create "${tags[@]}" \
                       "$IMAGE_NAME@${AMD64:?Missing amd64 digest}" \
                       "$IMAGE_NAME@${ARM64:?Missing arm64 digest}"
+
+    release:
+        name: Publish GitHub release
+        if: github.ref_type == 'tag'
+        needs: publish
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        env:
+            GH_TOKEN: ${{ github.token }}
+            GH_REPO: ${{ github.repository }}
+        steps:
+            - name: Generate release notes and publish
+              run: |
+                  tag=$GITHUB_REF_NAME
+                  if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                      echo "Skipping non-stable tag $tag"
+                      exit 0
+                  fi
+                  if gh release view "$tag" >/dev/null; then
+                      echo "Release $tag already exists"
+                      exit 0
+                  fi
+                  gh release create "$tag" --verify-tag --title "$tag" --generate-notes

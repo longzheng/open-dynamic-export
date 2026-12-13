@@ -1,0 +1,62 @@
+name: Start release
+run-name: Start ${{ inputs.bump }} release from ${{ github.ref_name }}
+
+on:
+    workflow_dispatch:
+        inputs:
+            bump:
+                description: Version bump from the latest GitHub release
+                type: choice
+                required: true
+                options: [patch, minor, major]
+
+permissions:
+    contents: read
+
+concurrency: start-release
+
+jobs:
+    checks:
+        if: github.ref == 'refs/heads/main'
+        uses: ./.github/workflows/lint-test.yml
+
+    tag:
+        needs: checks
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+            actions: write
+        env:
+            GH_TOKEN: ${{ github.token }}
+            GH_REPO: ${{ github.repository }}
+            BUMP: ${{ inputs.bump }}
+        steps:
+            - name: Tag the tested commit
+              id: version
+              run: |
+                  previous=$(gh release view --json tagName --jq .tagName)
+                  if [[ ! $previous =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+                      echo "::error::Expected a vX.Y.Z release"
+                      exit 1
+                  fi
+                  major=${BASH_REMATCH[1]}
+                  minor=${BASH_REMATCH[2]}
+                  patch=${BASH_REMATCH[3]}
+                  case "$BUMP" in
+                      patch) tag="v$major.$minor.$((patch + 1))" ;;
+                      minor) tag="v$major.$((minor + 1)).0" ;;
+                      major) tag="v$((major + 1)).0.0" ;;
+                      *) exit 1 ;;
+                  esac
+
+                  status=$(gh api "repos/$GH_REPO/compare/$previous...$GITHUB_SHA" --jq .status)
+                  if [[ $status != ahead ]]; then
+                      echo "::error::The selected commit must be ahead of $previous"
+                      exit 1
+                  fi
+                  gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
+                  echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+            # Tags created with GITHUB_TOKEN don't trigger push workflows.
+            - name: Start Docker publishing and GitHub release
+              run: gh workflow run publish-docker.yml --ref "${{ steps.version.outputs.tag }}"
