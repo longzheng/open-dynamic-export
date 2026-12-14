@@ -66,7 +66,9 @@ sequenceDiagram
     G->>U: Report capabilities, settings, status and telemetry
 ```
 
-Programs with lower numeric primacy take priority. The gateway evaluates each control mode separately. Scheduled limits can ramp according to `rampTms` or `setGradW`, so the current value can differ from the target. Other [setpoints](/configuration/setpoints) can further restrict the result.
+Programs with lower numeric primacy take priority. The gateway evaluates scheduled events separately for each control mode. Scheduled limits can ramp according to `rampTms` or `setGradW`, so the current value can differ from the target. Other [setpoints](/configuration/setpoints) can further restrict the result.
+
+The gateway selects a single `DefaultDERControl`. When programs offering defaults tie for highest priority, it prefers the first default with a recognised control or ramp setting over an empty one. A zero-watt limit counts as configured. The gateway does not fill missing fields from other programs.
 
 ## Outages and restarts
 

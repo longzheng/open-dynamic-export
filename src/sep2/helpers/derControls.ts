@@ -165,21 +165,33 @@ export class DerControlsHelper extends EventEmitter<{
     }
 }
 
+function hasDefaultSettings({
+    derControlBase,
+    setGradW,
+    setSoftGradW,
+}: DefaultDERControl) {
+    return [setGradW, setSoftGradW, ...Object.values(derControlBase)].some(
+        (value) => value !== undefined,
+    );
+}
+
 function getDefaultDerControl(fsaData: FunctionSetAssignmentsListData) {
-    const mergedDefaultControlsData = mapMergedDefaultControlsData({
-        fsaData,
-    });
-
-    const sortedDefaultDerControl =
-        mergedDefaultControlsData.sort(sortByProgramPrimacy);
-
-    const firstDefaultDerControl = sortedDefaultDerControl.at(0);
-
-    if (!firstDefaultDerControl) {
+    const defaults = mapMergedDefaultControlsData({ fsaData }).sort(
+        sortByProgramPrimacy,
+    );
+    const first = defaults.at(0);
+    if (!first) {
         return { type: 'none' } as const;
     }
 
-    return { type: 'default', data: firstDefaultDerControl } as const;
+    // Envoy can return an empty DefaultDERControl for an unconfigured program.
+    // Keep server order among configured defaults at the winning primacy.
+    const configured = defaults.find(
+        ({ program, defaultControl }) =>
+            program.primacy === first.program.primacy &&
+            hasDefaultSettings(defaultControl),
+    );
+    return { type: 'default', data: configured ?? first } as const;
 }
 
 function mapMergedControlsData({
