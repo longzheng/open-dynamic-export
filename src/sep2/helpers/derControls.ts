@@ -184,8 +184,9 @@ function getDefaultDerControl(fsaData: FunctionSetAssignmentsListData) {
         return { type: 'none' } as const;
     }
 
-    // Envoy can return an empty DefaultDERControl for an unconfigured program.
-    // Keep server order among configured defaults at the winning primacy.
+    // CSIP-AUS does not clearly define how to choose between empty and
+    // configured defaults at equal primacy. This tie-break exists solely for
+    // CACTUS GEN-10 testing, where Envoy can list an empty default first.
     const configured = defaults.find(
         ({ program, defaultControl }) =>
             program.primacy === first.program.primacy &&
