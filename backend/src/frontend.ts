@@ -1,4 +1,3 @@
-import path from 'node:path';
 import express from 'express';
 
 export function registerFrontend(app: express.Express, directory: string) {
@@ -12,6 +11,6 @@ export function registerFrontend(app: express.Express, directory: string) {
             next();
             return;
         }
-        res.sendFile(path.join(directory, 'index.html'));
+        res.sendFile('index.html', { root: directory });
     });
 }

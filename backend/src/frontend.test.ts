@@ -9,7 +9,8 @@ import { registerFrontend } from './frontend.js';
 it('serves the dashboard on deep links without masking API or asset errors', async ({
     onTestFinished,
 }) => {
-    const directory = await mkdtemp(path.join(tmpdir(), 'ode-frontend-'));
+    // A checkout can live under a dot directory, such as a Git worktree.
+    const directory = await mkdtemp(path.join(tmpdir(), '.ode-frontend-'));
     onTestFinished(() => rm(directory, { recursive: true, force: true }));
     await writeFile(
         path.join(directory, 'index.html'),
@@ -33,6 +34,7 @@ it('serves the dashboard on deep links without masking API or asset errors', asy
         const response = await fetch(base + route, {
             headers: { accept: 'text/html' },
         });
+        expect(response.status).toBe(200);
         expect(await response.text()).toBe('<main>Dashboard</main>');
     }
     const script = await fetch(base + '/app.js');
