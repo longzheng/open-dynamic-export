@@ -6,12 +6,12 @@ Control solar export locally using a site meter and one or more inverters. Open 
 
 [Getting started](https://opendynamicexport.com/guide/) · [Configuration schema](config.schema.json) · [CSIP-AUS setup and eligibility](https://opendynamicexport.com/csip-aus/)
 
-| Component  | Support                                                                    |
-| ---------- | -------------------------------------------------------------------------- |
-| Inverters  | SunSpec and SMA Core1 over Modbus TCP or RTU. MQTT provides readings only. |
-| Site meter | SunSpec, SMA Core1, Tesla Powerwall 2 Gateway or MQTT                      |
-| Setpoints  | Fixed limits, CSIP-AUS, MQTT and Amber feed-in prices                      |
-| Monitoring | Web dashboard, REST API, optional MQTT publishing and InfluxDB 2 logging   |
+| Component  | Support                                                                  |
+| ---------- | ------------------------------------------------------------------------ |
+| Inverters  | SunSpec over Modbus TCP or RTU. MQTT provides readings only.             |
+| Site meter | SunSpec, Tesla Powerwall 2 Gateway or MQTT                               |
+| Setpoints  | Fixed limits, CSIP-AUS, MQTT and Amber feed-in prices                    |
+| Monitoring | Web dashboard, REST API, optional MQTT publishing and InfluxDB 2 logging |
 
 The CSIP-AUS client supports discovery, in-band registration, scheduled controls, default limits, ramping, DER reporting and site and inverter telemetry. Import and load limits are reported, but the controller does not manage battery charging or switch loads.
 

@@ -190,16 +190,6 @@ export const configSchema = v.object({
                     v.description('SunSpec inverter configuration'),
                 ),
                 v.pipe(
-                    v.intersect([
-                        v.object({
-                            type: v.literal('sma'),
-                            model: v.literal('core1'),
-                        }),
-                        modbusSchema,
-                    ]),
-                    v.description('SMA inverter configuration'),
-                ),
-                v.pipe(
                     v.object({
                         type: v.literal('mqtt'),
                         host: v.pipe(
@@ -268,16 +258,6 @@ A longer time will smooth out load changes but may result in overshoot.`,
                 modbusSchema,
             ]),
             v.description('SunSpec meter configuration'),
-        ),
-        v.pipe(
-            v.intersect([
-                v.object({
-                    type: v.literal('sma'),
-                    model: v.literal('core1'),
-                }),
-                modbusSchema,
-            ]),
-            v.description('SMA meter configuration'),
         ),
         v.pipe(
             v.object({

@@ -9,7 +9,6 @@ import type { Result } from '../../helpers/result.js';
 import type { InverterDataPollerBase } from '../../inverter/inverterDataPollerBase.js';
 import type { Config } from '../../helpers/configSchema.js';
 import { SunSpecInverterDataPoller } from '../../inverter/sunspec/index.js';
-import { SmaInverterDataPoller } from '../../inverter/sma/index.js';
 import { MqttInverterDataPoller } from '../../inverter/mqtt/index.js';
 import type { InverterConfiguration } from './inverterController.js';
 
@@ -37,13 +36,6 @@ export class InvertersPoller extends EventEmitter<{
                     case 'sunspec': {
                         return new SunSpecInverterDataPoller({
                             sunspecInverterConfig: inverterConfig,
-                            applyControl: config.inverterControl.enabled,
-                            inverterIndex: index,
-                        }).on('data', inverterOnData);
-                    }
-                    case 'sma': {
-                        return new SmaInverterDataPoller({
-                            smaInverterConfig: inverterConfig,
                             applyControl: config.inverterControl.enabled,
                             inverterIndex: index,
                         }).on('data', inverterOnData);

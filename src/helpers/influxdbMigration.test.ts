@@ -214,9 +214,9 @@ describe('InfluxDB history migration', () => {
         },
         {
             _measurement: 'latency',
-            _field: 'SmaInverterDataPoller',
+            _field: 'sunSpecInverterDataPoller',
             inverterIndex: '0',
-            model: 'gridMs',
+            model: 'controls',
             tenant: 'other',
         },
         {
@@ -285,12 +285,6 @@ describe('InfluxDB history migration', () => {
                 _field: 'sunSpecInverterDataPoller',
                 inverterIndex: '0',
                 model: 'controls',
-            },
-            {
-                _measurement: 'latency',
-                _field: 'SmaInverterDataPoller',
-                inverterIndex: '1',
-                model: 'gridMs',
             },
             {
                 _measurement: 'monitoringSample',
