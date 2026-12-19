@@ -4,7 +4,7 @@ export default defineConfig({
     test: {
         exclude: [
             ...configDefaults.exclude,
-            'dist/**',
+            '**/dist/**',
             'logs/**',
             'config/**',
             'docs/**',

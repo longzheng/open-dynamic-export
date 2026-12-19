@@ -8,12 +8,11 @@
     "sortPackageJson": true,
     "ignorePatterns": [
         "config.schema.json",
-        "src/routeTree.gen.ts",
-        "src/ui/routeTree.gen.ts",
-        "src/ui/gen/api.d.ts",
-        "src/setpoints/negativeFeedIn/amber/api.d.ts",
-        "src/tsoa/routes.ts",
-        "src/tsoa/swagger.json",
-        "tests/**/*.json"
+        "frontend/src/routeTree.gen.ts",
+        "frontend/src/api/schema.d.ts",
+        "backend/src/setpoints/negativeFeedIn/amber/api.d.ts",
+        "backend/src/tsoa/routes.ts",
+        "backend/src/tsoa/swagger.json",
+        "backend/tests/**/*.json"
     ]
 }

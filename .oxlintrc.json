@@ -13,7 +13,7 @@
     "env": {
         "builtin": true
     },
-    "ignorePatterns": ["src/setpoints/negativeFeedIn/amber/api.d.ts"],
+    "ignorePatterns": ["backend/src/setpoints/negativeFeedIn/amber/api.d.ts"],
     "rules": {
         "typescript/ban-ts-comment": "error",
         "typescript/consistent-type-imports": [

@@ -9,7 +9,7 @@
         "lib": ["ESNext"],
         "module": "NodeNext",
         "noEmit": true,
-        "types": ["node"],
+        "types": ["node", "vitepress/client"],
         "resolveJsonModule": true,
         "esModuleInterop": true,
         "forceConsistentCasingInFileNames": true,
@@ -24,13 +24,8 @@
         "experimentalDecorators": true
     },
     "include": [
-        "vite.config.ts",
         "vitest.config.ts",
-        "eslint.config.mjs",
         "docs/.vitepress/config.ts",
-        "docs/.vitepress/theme/*.ts",
-        "src/",
-        "tests/",
-        "scripts/"
+        "docs/.vitepress/theme/*.ts"
     ]
 }

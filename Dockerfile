@@ -1,51 +1,35 @@
 # syntax=docker/dockerfile:1
 
 FROM node:26-alpine AS base
-
 WORKDIR /app
 
-RUN --mount=type=bind,source=package.json,target=package.json \
-    npm install --global "$(node -p 'require("./package.json").packageManager')"
+FROM base AS workspace
+COPY package.json ./
+RUN npm install --global "$(node -p 'require("./package.json").packageManager')"
+COPY pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY backend/package.json ./backend/
+COPY frontend/package.json ./frontend/
 
-# Build
-FROM base AS build
-
+FROM workspace AS build
+RUN --mount=type=cache,target=/pnpm/store \
+    pnpm install --frozen-lockfile --store-dir=/pnpm/store
+COPY backend ./backend
+COPY frontend ./frontend
 ARG DEBUG=false
-
-# Download dependencies as a separate step to take advantage of Docker's caching.
-# Leverage a cache mount to /pnpm/store to speed up subsequent builds.
-# Leverage bind mounts to package.json and pnpm-lock.yaml to avoid copying them into this layer.
-RUN --mount=type=bind,source=package.json,target=package.json \
-    --mount=type=bind,source=pnpm-lock.yaml,target=pnpm-lock.yaml \
-    --mount=type=bind,source=pnpm-workspace.yaml,target=pnpm-workspace.yaml \
-    --mount=type=cache,target=/pnpm/store \
-    pnpm install
-
-# Copy the rest of the source files into the image.
-COPY . .
-
-# Conditional debug build
 RUN if [ "$DEBUG" = "true" ]; then pnpm run build:debug; else pnpm run build; fi
 
-# Production
-FROM base AS production
+FROM workspace AS production-deps
+RUN --mount=type=cache,target=/pnpm/store \
+    pnpm --filter backend install --prod --frozen-lockfile --store-dir=/pnpm/store
 
+FROM base AS production
 ENV NODE_ENV=production
 
-COPY --from=build /app/dist ./dist
-
-COPY package.json .
-
-# Download dependencies as a separate step to take advantage of Docker's caching.
-# Leverage a cache mount to /pnpm/store to speed up subsequent builds.
-# Leverage bind mounts to package.json and pnpm-lock.yaml to avoid copying them into this layer.
-RUN --mount=type=bind,source=package.json,target=package.json \
-    --mount=type=bind,source=pnpm-lock.yaml,target=pnpm-lock.yaml \
-    --mount=type=bind,source=pnpm-workspace.yaml,target=pnpm-workspace.yaml \
-    --mount=type=cache,target=/pnpm/store \
-    pnpm install --prod
+# Keep pnpm's links from the backend to the workspace's virtual store intact.
+COPY --from=production-deps /app/node_modules ./node_modules
+COPY --from=production-deps /app/backend ./backend
+COPY --from=build /app/backend/dist ./backend/dist
+COPY --from=build /app/frontend/dist ./frontend/dist
 
 EXPOSE 3000
-
-# Run the application.
-CMD ["node", "dist/app.js"]
+CMD ["node", "backend/dist/app.js"]
