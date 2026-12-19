@@ -15,12 +15,10 @@ jobs:
                   node-version: 26
                   cache: 'pnpm'
 
-            - run: pnpm install
+            - run: pnpm install --frozen-lockfile
 
             - name: Set up .env
               run: cp .env.example .env
-
-            - run: pnpm run routes:generate
 
             - run: pnpm run lint
 
@@ -30,3 +28,20 @@ jobs:
               run: git diff --exit-code
 
             - run: pnpm test
+
+    docker:
+        if: github.event_name == 'pull_request'
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - run: docker build -t ode:test .
+            - name: Check the API and dashboard in the production image
+              run: |
+                  jq '.inverterControl.enabled = false | (.inverters[].connection.ip, .meter.connection.ip) = "127.0.0.1"' \
+                    config/config.example.json > config/config.json
+                  docker run -d --name ode -p 127.0.0.1:3000:3000 \
+                    -v "$PWD/.env.example:/app/.env:ro" -v "$PWD/config:/app/config:ro" ode:test
+                  trap 'docker logs ode; docker stop ode' EXIT
+                  curl -fsS --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:3000/api/coordinator/status \
+                    | jq -e '.running and .inverterAvailability'
+                  curl -fsS http://127.0.0.1:3000/readings | grep 'src="/assets/'

@@ -1,0 +1,45 @@
+{
+    "name": "@open-dynamic-export/frontend",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "build": "vite build && tsc --noEmit",
+        "dev": "vite"
+    },
+    "dependencies": {
+        "@heroui/card": "2.2.28",
+        "@heroui/link": "2.2.26",
+        "@heroui/navbar": "2.2.30",
+        "@heroui/system": "2.4.28",
+        "@heroui/theme": "2.4.26",
+        "@tanstack/react-query": "^5.108.7",
+        "@tanstack/react-router": "^1.171.0",
+        "chart.js": "^4.6.3",
+        "chartjs-adapter-date-fns": "^3.0.0",
+        "chartjs-plugin-annotation": "^3.1.0",
+        "clsx": "^2.1.1",
+        "date-fns": "^4.4.0",
+        "framer-motion": "^15.0.2",
+        "openapi-fetch": "^0.17.0",
+        "openapi-react-query": "^0.5.4",
+        "react": "19.3.1",
+        "react-dom": "19.3.1",
+        "react-icons": "^5.7.0",
+        "react-intl": "^12.2.3",
+        "tailwind-variants": "4.1.0"
+    },
+    "devDependencies": {
+        "@tailwindcss/postcss": "^4.3.5",
+        "@tanstack/router-devtools": "^1.167.5",
+        "@tanstack/router-plugin": "^1.170.1",
+        "@types/node": "^26.6.12",
+        "@types/react": "19.3.3",
+        "@types/react-dom": "19.3.0",
+        "@vitejs/plugin-react": "^6.3.1",
+        "postcss": "^8.5.34",
+        "tailwindcss": "4.3.5",
+        "typescript": "^7.0.2",
+        "vite": "^8.4.2",
+        "vitest": "^5.1.2"
+    }
+}

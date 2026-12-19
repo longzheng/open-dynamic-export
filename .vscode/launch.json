@@ -1,7 +1,7 @@
 {
     "configurations": [
         {
-            "command": "npm run dev",
+            "command": "pnpm run dev",
             "name": "Run with tsx",
             "request": "launch",
             "type": "node-terminal"

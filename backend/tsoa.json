@@ -1,0 +1,22 @@
+{
+    "entryFile": "src/app.ts",
+    "compilerOptions": {
+        "strictNullChecks": false
+    },
+    "noImplicitAdditionalProperties": "throw-on-extras",
+    "controllerPathGlobs": ["src/api/controllers/*Controller.ts"],
+    "spec": {
+        "name": "open-dynamic-export",
+        "version": "1.0.0",
+        "license": "MIT",
+        "contact": {
+            "name": "Long Zheng"
+        },
+        "outputDirectory": "src/tsoa",
+        "specVersion": 3
+    },
+    "routes": {
+        "routesDir": "src/tsoa",
+        "esm": true
+    }
+}

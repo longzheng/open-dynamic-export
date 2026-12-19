@@ -24,6 +24,8 @@
 **/compose.y*ml
 **/Dockerfile*
 **/node_modules
+**/.pnpm-store
+/backend/src/tsoa/
 **/npm-debug.log
 **/obj
 **/secrets.dev.yaml

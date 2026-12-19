@@ -59,8 +59,20 @@ Open the [dashboard](http://localhost:3000/) and [API documentation](http://loca
 
 ## Development
 
-- Run `pnpm run dev` for the application or `pnpm run docs:dev` for the website.
-- Run `pnpm run lint`, `pnpm run build` and `pnpm test` for application checks. Build the website with `pnpm run docs:build`.
+The pnpm workspace contains the Express API and coordinator in [backend/](backend/) and the React dashboard in [frontend/](frontend/). Run commands from the repository root. Keep `.env`, `config/` and `logs/` there.
+
+| Command                    | What it runs                                                                                                                        |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm run dev`             | Both packages. Open the [Vite dashboard](http://localhost:5173/). Requests to `/api` go to Express on `SERVER_PORT` (default 3000). |
+| `pnpm run dev:frontend`    | Vite alone. The UI starts without a device configuration. Live readings need a running backend.                                     |
+| `pnpm run dev:backend`     | Express and the coordinator. Follow the [quick start](#quick-start) before connecting devices.                                      |
+| `pnpm run routes:generate` | Generate Express routes and OpenAPI from the controllers, then update the [dashboard types](frontend/src/api/schema.d.ts).          |
+| `pnpm run build`           | Build the backend, regenerate dashboard types, bundle the frontend and type-check it.                                               |
+
+Build either package independently with `pnpm --filter backend run build` or `pnpm --filter frontend run build`. The frontend uses the checked-in API types. In production, `pnpm start` and the Docker image use one Node process to serve the API and the built dashboard on the same port.
+
+- Run `pnpm run lint`, `pnpm run build` and `pnpm test` for application checks.
+- Run `pnpm run docs:dev` for the website or `pnpm run docs:build` to build it.
 - See [Runtime state machines](STATE_MACHINES.md) for polling, control and recovery behaviour.
 - To debug in VS Code, select **Docker: Build debug and attach to Node**. Alternatively, run `docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d --build` and attach to port 9229 on an isolated development network.
 
