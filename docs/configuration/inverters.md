@@ -27,31 +27,9 @@ Use a device with SunSpec models 1, one of 101–103, and 120, 121, 122 and 123.
 
 Run `pnpm run debug:sunspec-discovery` from a configured Node.js checkout to inspect the models exposed by SunSpec devices.
 
-## SMA
-
-The SMA integration uses the Core1 register map. Set `model` to `core1` and use the unit ID configured on your device.
-
-```json
-{
-    "inverters": [
-        {
-            "type": "sma",
-            "model": "core1",
-            "connection": {
-                "type": "tcp",
-                "ip": "192.168.1.6",
-                "port": 502
-            },
-            "unitId": 1,
-            "pollingIntervalMs": 200
-        }
-    ]
-}
-```
-
 ## Modbus connections
 
-Both integrations accept TCP or serial RTU. TCP requires an IPv4 address and port. For devices sharing a connection, set each device’s `unitId` (1–255, default 1).
+SunSpec inverters and meters accept TCP or serial RTU. TCP requires an IPv4 address and port. For devices sharing a connection, set each device’s `unitId` (1–255, default 1).
 
 For RTU, replace the TCP `connection` inside the inverter or meter entry with the following field. The serial path must be accessible to the running process. Match the device baud rate (up to 115200).
 

@@ -46,6 +46,13 @@ const inverterFields = [
     'rampedTargetSolarPowerRatio',
     'deenergize',
 ];
+const sunSpecInverterModels = [
+    'inverter',
+    'nameplate',
+    'settings',
+    'status',
+    'controls',
+];
 
 export function isExportSeries(row: Series) {
     const { _field: field } = row;
@@ -123,31 +130,13 @@ export function isExportSeries(row: Series) {
                     return hasTags('inverterIndex', 'inverterPollerName');
                 case 'siteSamplePoller':
                     return hasTags('meterPollerName');
-                // v0.7–v0.9 pollers recorded latency per device model.
+                // v0.7–v0.9 recorded latency per SunSpec model.
                 case 'sunSpecInverterDataPoller':
-                case 'SmaInverterDataPoller': {
-                    const models =
-                        field === 'sunSpecInverterDataPoller'
-                            ? [
-                                  'inverter',
-                                  'nameplate',
-                                  'settings',
-                                  'status',
-                                  'controls',
-                              ]
-                            : [
-                                  'inverter',
-                                  'nameplate',
-                                  'gridMs',
-                                  'operation',
-                                  'inverterControl',
-                              ];
                     return (
                         hasTags('inverterIndex', 'model') &&
                         /^\d+$/.test(row['inverterIndex'] ?? '') &&
-                        models.includes(row['model'] ?? '')
+                        sunSpecInverterModels.includes(row['model'] ?? '')
                     );
-                }
                 case 'sunSpecModelFactory':
                     if (
                         row['operation'] !== 'read' &&

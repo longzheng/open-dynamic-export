@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest';
 import { generateControlsModelWriteFromInverterConfiguration } from '../../inverter/sunspec/index.js';
-import { gemerateSmaCore1InverterControl2 } from '../../inverter/sma/index.js';
 import {
     calculateInverterConfiguration,
     getActiveInverterControlLimit,
@@ -17,7 +16,7 @@ it.each([
     [undefined, true, 'limit'],
     [undefined, undefined, 'limit'],
 ] as const)(
-    'connect=%s, energize=%s sends %s to both drivers',
+    'connect=%s, energize=%s sends %s to the SunSpec inverter',
     (opModConnect, opModEnergize, mode) => {
         const activeInverterControlLimit = getActiveInverterControlLimit([
             {
@@ -42,12 +41,7 @@ it.each([
             inverterConfiguration,
             controlsModel: { WMaxLimPct_SF: 0 } as never,
         });
-        const sma = gemerateSmaCore1InverterControl2({ inverterConfiguration });
         expect(sunspec.Conn).toBe(mode === 'disconnect' ? 0 : 1);
-        expect(sma.FstStop).toBe(mode === 'disconnect' ? 381 : 1467);
         expect(sunspec.WMaxLimPct).toBe(mode === 'limit' ? 40 : 0);
-        expect(sma.WModCfg_WCtlComCfg_WNomPrc).toBe(
-            mode === 'limit' ? 4000 : 0,
-        );
     },
 );

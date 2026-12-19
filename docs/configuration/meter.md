@@ -27,27 +27,7 @@ Use model 1 and one of 201, 202 or 203. The meter can share an inverter’s TCP 
 }
 ```
 
-Both SunSpec and SMA accept the same [TCP and RTU connection settings](/configuration/inverters#modbus-connections) as inverters.
-
-## SMA
-
-The Core1 integration reads grid metering registers directly. Use the device’s Modbus unit ID. The `location` field applies only to SunSpec.
-
-```json
-{
-    "meter": {
-        "type": "sma",
-        "model": "core1",
-        "connection": {
-            "type": "tcp",
-            "ip": "192.168.1.6",
-            "port": 502
-        },
-        "unitId": 240,
-        "pollingIntervalMs": 200
-    }
-}
-```
+SunSpec meters use the same [TCP and RTU connection settings](/configuration/inverters#modbus-connections) as SunSpec inverters.
 
 ## Tesla Powerwall 2
 

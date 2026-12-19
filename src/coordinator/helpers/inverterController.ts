@@ -448,7 +448,7 @@ export class InverterController {
 }
 
 // CSIP-AUS §5.2.4 allows disconnection to satisfy de-energization.
-// The reverse would issue a connect command on both SunSpec and SMA.
+// De-energizing via SunSpec would issue a connect command with a zero power limit.
 function resolveStopCommand(limit: ActiveInverterControlLimit) {
     if (
         (limit.opModConnect?.value ??
