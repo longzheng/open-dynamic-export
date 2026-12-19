@@ -165,21 +165,34 @@ export class DerControlsHelper extends EventEmitter<{
     }
 }
 
+function hasDefaultSettings({
+    derControlBase,
+    setGradW,
+    setSoftGradW,
+}: DefaultDERControl) {
+    return [setGradW, setSoftGradW, ...Object.values(derControlBase)].some(
+        (value) => value !== undefined,
+    );
+}
+
 function getDefaultDerControl(fsaData: FunctionSetAssignmentsListData) {
-    const mergedDefaultControlsData = mapMergedDefaultControlsData({
-        fsaData,
-    });
-
-    const sortedDefaultDerControl =
-        mergedDefaultControlsData.sort(sortByProgramPrimacy);
-
-    const firstDefaultDerControl = sortedDefaultDerControl.at(0);
-
-    if (!firstDefaultDerControl) {
+    const defaults = mapMergedDefaultControlsData({ fsaData }).sort(
+        sortByProgramPrimacy,
+    );
+    const first = defaults.at(0);
+    if (!first) {
         return { type: 'none' } as const;
     }
 
-    return { type: 'default', data: firstDefaultDerControl } as const;
+    // CSIP-AUS does not clearly define how to choose between empty and
+    // configured defaults at equal primacy. This tie-break exists solely for
+    // CACTUS GEN-10 testing, where Envoy can list an empty default first.
+    const configured = defaults.find(
+        ({ program, defaultControl }) =>
+            program.primacy === first.program.primacy &&
+            hasDefaultSettings(defaultControl),
+    );
+    return { type: 'default', data: configured ?? first } as const;
 }
 
 function mapMergedControlsData({

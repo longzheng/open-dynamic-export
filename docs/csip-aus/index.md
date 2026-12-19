@@ -66,7 +66,11 @@ sequenceDiagram
     G->>U: Report capabilities, settings, status and telemetry
 ```
 
-Programs with lower numeric primacy take priority. The gateway evaluates each control mode separately. Scheduled limits can ramp according to `rampTms` or `setGradW`, so the current value can differ from the target. Other [setpoints](/configuration/setpoints) can further restrict the result.
+Programs with lower numeric primacy take priority. The gateway evaluates scheduled events separately for each control mode. Scheduled limits can ramp according to `rampTms` or `setGradW`, so the current value can differ from the target. Other [setpoints](/configuration/setpoints) can further restrict the result.
+
+The gateway selects one `DefaultDERControl` without combining fields from different programs. When programs offering defaults tie for highest priority, it picks the first default in server order with a recognised control or ramp setting. Explicit `0` and `false` values count as configured. If all tied defaults are empty, it keeps the first one.
+
+The CSIP-AUS specification does not clearly define whether a configured default takes precedence over an empty one at equal primacy. ODE added this tie-break solely for [CACTUS GEN-10 testing](https://github.com/bsgip/cactus-test-definitions/blob/v1.20.0/cactus_test_definitions/client/procedures/GEN-10.yaml#L35-L137). The gateway applies it whenever any server returns such a tie.
 
 ## Outages and restarts
 

@@ -97,6 +97,96 @@ it('exposes default limits while an import event is active', () => {
     }
 });
 
+it('falls back to the configured GEN-10 default when an empty peer is listed first', async () => {
+    vi.useFakeTimers();
+    const start = Math.floor(Date.now() / 1000);
+    let exportWatts = 3000;
+    const power = (watts: number) =>
+        `<csipaus:opModExpLimW><multiplier>0</multiplier><value>${watts}</value></csipaus:opModExpLimW>`;
+    vi.spyOn(SEP2Client.prototype, 'get').mockImplementation(function (
+        this: SEP2Client,
+        href,
+    ) {
+        if (href === '/dcap')
+            return parseStringPromise(getMockFile('getDcap.xml'));
+        if (href === '/api/v2/edev')
+            return parseStringPromise(`
+                <EndDeviceList href="/api/v2/edev" all="1" results="1">
+                    <EndDevice href="/device">
+                        <lFDI>${this.lfdi}</lFDI><sFDI>${this.sfdi}</sFDI>
+                        <changedTime>${start}</changedTime>
+                        <FunctionSetAssignmentsListLink href="/fsa"/>
+                    </EndDevice>
+                </EndDeviceList>`);
+        if (href === '/fsa')
+            return parseStringPromise(getMockFile('getEdev__EQLDEV3_fsa.xml'));
+        if (href.endsWith('/1/derp'))
+            return parseStringPromise(`
+                <DERProgramList href="${href}" all="2" results="2" pollRate="60">
+                    <DERProgram href="/5">
+                        <mRID>5</mRID><DefaultDERControlLink href="/5/default"/><primacy>1</primacy>
+                    </DERProgram>
+                    <DERProgram href="/1">
+                        <mRID>1</mRID><DefaultDERControlLink href="/1/default"/><primacy>1</primacy>
+                    </DERProgram>
+                </DERProgramList>`);
+        if (href.endsWith('/2/derp'))
+            return parseStringPromise(`
+                <DERProgramList href="${href}" all="1" results="1">
+                    <DERProgram href="/6">
+                        <mRID>6</mRID><DefaultDERControlLink href="/6/default"/>
+                        <DERControlListLink href="/events"/><primacy>2</primacy>
+                    </DERProgram>
+                </DERProgramList>`);
+        if (href === '/5/default')
+            return parseStringPromise(`
+                <DefaultDERControl href="${href}"><mRID>D5</mRID><DERControlBase/></DefaultDERControl>`);
+        if (href === '/1/default' || href === '/6/default')
+            return parseStringPromise(`
+                <DefaultDERControl href="${href}" xmlns:csipaus="https://csipaus.org/ns">
+                    <mRID>${href === '/1/default' ? 'D1' : 'D6'}</mRID>
+                    <DERControlBase>${power(href === '/1/default' ? exportWatts : 2000)}</DERControlBase>
+                    <setGradW>167</setGradW>
+                </DefaultDERControl>`);
+        if (href === '/events')
+            return parseStringPromise(`
+                <DERControlList href="${href}" all="1" results="1" xmlns:csipaus="https://csipaus.org/ns">
+                    <DERControl href="/events/3" responseRequired="00">
+                        <mRID>03</mRID><creationTime>${start}</creationTime>
+                        <EventStatus>
+                            <currentStatus>1</currentStatus>
+                            <dateTime>${start}</dateTime>
+                            <potentiallySuperseded>false</potentiallySuperseded>
+                        </EventStatus>
+                        <interval><duration>10</duration><start>${start}</start></interval>
+                        <DERControlBase>${power(20000)}</DERControlBase>
+                    </DERControl>
+                </DERControlList>`);
+        return new Promise(() => {});
+    });
+    const setpoint = new CsipAusSetpoint({
+        csipAusConfig: { host: 'https://example.com', dcapUri: '/dcap' },
+    });
+    try {
+        await vi.advanceTimersByTimeAsync(0);
+        expect(setpoint.getInverterControlLimit().opModExpLimW).toBe(20000);
+        expect(setpoint.getDiagnostics().programs).toMatchObject([
+            { mRID: '5', selectedDefault: false },
+            { mRID: '1', selectedDefault: true },
+            { mRID: '6', selectedDefault: false },
+        ]);
+        expect(setpoint.getDefaultLimits()?.opModExpLimW).toBe(3000);
+        expect(setpoint.getSetGradW()).toBe(167);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(setpoint.getInverterControlLimit().opModExpLimW).toBe(3000);
+        exportWatts = 5000;
+        await vi.advanceTimersByTimeAsync(50_000);
+        expect(setpoint.getInverterControlLimit().opModExpLimW).toBe(5000);
+    } finally {
+        setpoint.destroy();
+    }
+});
+
 it('coalesces forbidden responses and cancels the next rediscovery on shutdown', async () => {
     vi.useFakeTimers();
     const capability = (await parseStringPromise(
